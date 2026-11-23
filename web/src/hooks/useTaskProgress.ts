@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { taskStream, type TaskFrame } from "@/lib/api/client";
+import { tasksStream, type TaskFrame } from "@/lib/api/client";
 import { getTasks, type Task } from "@/lib/api/endpoints";
 import { keys } from "@/lib/queryKeys";
 import { useActiveTasks } from "@/store/tasks";
@@ -15,79 +15,99 @@ export type TaskProgress = {
 };
 
 /**
- * Opens the SSE stream for one task and publishes every frame to the task store.
- * On completion/failure: toasts, invalidates the library, and drops the id from
- * the active-tasks store.
+ * Streams progress for every tracked ingest over **one** connection and
+ * publishes each frame to the task store. On completion/failure: toasts,
+ * invalidates the library, and drops the id from the active-tasks store.
  *
- * **One stream per task, ever** — mounted only by `TaskStreams`
- * (components/layout/TaskStreams.tsx). Readers use `useTaskProgress` below,
- * which is a pure store selector. Until the ingest ring around the mark existed this
- * hook both streamed *and* rendered, which would now mean two connections per
- * task for anything shown in two places.
+ * Mounted once, by `TaskStreams` (components/layout/TaskStreams.tsx). Readers
+ * use `useTaskProgress` below, a pure store selector.
+ *
+ * The connection is open only while something is tracked, and reopened when
+ * the server ends it (its time cap) with work still in flight. It used to be
+ * one stream per task — but plain http allows 6 connections per host, so six
+ * ingests in flight starved every other request, a new submit included.
+ *
+ * A running ingest this tab didn't start (another tab, another device) is
+ * picked up while the stream is open.
  */
-export function useTaskStream(taskId: string): void {
+export function useTasksStream(): void {
   const qc = useQueryClient();
-  const remove = useActiveTasks((s) => s.remove);
-  const setFrame = useActiveTasks((s) => s.setFrame);
+  const tracking = useActiveTasks((s) => s.activeIds.length > 0);
 
   useEffect(() => {
+    if (!tracking) return;
     const ctrl = new AbortController();
-    let finished = false;
+    const store = useActiveTasks.getState;
+    const settled = new Set<string>();
 
     // outcome: "ok" (complete) | "failed" | "cancelled" — drives the toast.
-    const settle = (
-      frame: Extract<TaskFrame, { task: Task }>,
-      outcome: "ok" | "failed" | "cancelled",
-    ) => {
-      setFrame(taskId, { task: frame.task, status: frame.task.status });
-      if (finished) return;
-      finished = true;
+    const settle = (task: Task, outcome: "ok" | "failed" | "cancelled") => {
+      store().setFrame(task.id, { task, status: task.status });
+      if (settled.has(task.id)) return;
+      settled.add(task.id);
       qc.invalidateQueries({ queryKey: keys.items() });
       qc.invalidateQueries({ queryKey: keys.tasks() });
-      if (frame.task.knowledge_item_id) {
-        qc.invalidateQueries({ queryKey: keys.item(frame.task.knowledge_item_id) });
+      if (task.knowledge_item_id) {
+        qc.invalidateQueries({ queryKey: keys.item(task.knowledge_item_id) });
       }
       if (outcome === "ok") {
-        toast.success(frame.task.message || "Ingest complete");
+        toast.success(task.message || "Ingest complete");
       } else if (outcome === "cancelled") {
         toast("Ingestion cancelled");
       } else {
-        toast.error("Ingest failed", { description: frame.task.error ?? undefined });
+        toast.error("Ingest failed", { description: task.error ?? undefined });
         // Feeds Needs attention (Library) and the failed count on home.
         qc.invalidateQueries({ queryKey: keys.inbox() });
       }
       // Give the UI a beat to show the terminal state, then stop tracking.
       // Cancelled rows clear faster — there's nothing to read on them.
-      window.setTimeout(() => remove(taskId), outcome === "cancelled" ? 1500 : 4000);
+      window.setTimeout(
+        () => store().remove(task.id),
+        outcome === "cancelled" ? 1500 : 4000,
+      );
+    };
+
+    const onFrame = (f: TaskFrame) => {
+      if (f.type === "error") {
+        // A tracked id the server doesn't know (deleted) — stop waiting on it,
+        // or it would hold the connection open forever.
+        const id = f.task_id;
+        if (id && store().activeIds.includes(id)) {
+          store().setFrame(id, { task: store().frames[id]?.task ?? null, status: "failed" });
+          window.setTimeout(() => store().remove(id), 4000);
+        }
+        return;
+      }
+      const { task } = f;
+      const tracked = store().activeIds.includes(task.id);
+      if (f.type === "progress") {
+        store().setFrame(task.id, { task, status: task.status });
+        if (!tracked) store().add(task.id);
+        return;
+      }
+      // Terminal frames only matter for tasks this tab is showing.
+      if (!tracked) return;
+      settle(task, f.type === "complete" ? "ok" : f.type);
     };
 
     (async () => {
-      try {
-        for await (const frame of taskStream(taskId, ctrl.signal)) {
-          const f = frame as TaskFrame;
-          if (f.type === "progress") {
-            setFrame(taskId, { task: f.task, status: f.task.status });
-          } else if (f.type === "complete") {
-            settle(f, "ok");
-          } else if (f.type === "failed") {
-            settle(f, "failed");
-          } else if (f.type === "cancelled") {
-            settle(f, "cancelled");
-          } else if (f.type === "error") {
-            setFrame(taskId, {
-              task: useActiveTasks.getState().frames[taskId]?.task ?? null,
-              status: "failed",
-            });
+      let backoff = 0;
+      while (!ctrl.signal.aborted && store().activeIds.length > 0) {
+        try {
+          for await (const frame of tasksStream(store().activeIds, ctrl.signal)) {
+            onFrame(frame);
           }
+          backoff = 0; // ended cleanly (server time cap) — reconnect now
+        } catch {
+          if (ctrl.signal.aborted) return; // unmounted / nothing left to track
+          backoff = Math.min(backoff ? backoff * 2 : 1000, 15000);
         }
-      } catch {
-        /* aborted on unmount — ignore */
+        if (backoff) await new Promise((r) => window.setTimeout(r, backoff));
       }
     })();
 
     return () => ctrl.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskId]);
+  }, [tracking, qc]);
 }
 
 /** Read one task's latest streamed state. Opens no connection of its own. */
@@ -134,7 +154,7 @@ function isIngestTask(taskType: string): boolean {
  * The task store is in-memory, so a reload (or a second tab) used to forget
  * every running ingest — no rows, no ring — although the server kept working.
  * Seeding the store from `GET /api/tasks` puts them back; `TaskStreams` then
- * opens their streams as for any freshly submitted task. Orphans from a server
+ * streams them as for any freshly submitted task. Orphans from a server
  * restart never come back here: startup settles them as failed.
  */
 export function useRehydrateTasks(): void {

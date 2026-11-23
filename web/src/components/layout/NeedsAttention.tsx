@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
  *
  * It sits in the Library's slot beside the live-progress strip, under the
  * page's controls, rather than pinned above every route. The *announcement* of
- * a failure already happens wherever you are: `useTaskStream` fires an error
+ * a failure already happens wherever you are: `useTasksStream` fires an error
  * toast the moment one lands. This is the residue you act on afterwards, and
  * hoisting residue above the fold on five routes only bought a layout shove
  * each time one appeared or was cleared.

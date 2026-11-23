@@ -88,6 +88,15 @@ class BackgroundTaskRepository:
             task.completed_at = datetime.now(timezone.utc)
 
     @staticmethod
+    def get_many(session: Session, task_ids: list[str]) -> list[BackgroundTask]:
+        """The tasks among `task_ids` that exist (unknown ids are skipped)."""
+        if not task_ids:
+            return []
+        return (
+            session.query(BackgroundTask).filter(BackgroundTask.id.in_(task_ids)).all()
+        )
+
+    @staticmethod
     def list_recent(session: Session, limit: int = 20) -> list[BackgroundTask]:
         return (
             session.query(BackgroundTask)

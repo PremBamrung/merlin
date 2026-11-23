@@ -24,7 +24,7 @@ from ..schemas import (
     Task,
     TaskIdResponse,
 )
-from ..sse import task_progress_events
+from ..sse import task_progress_events, tasks_progress_events
 
 router = APIRouter(prefix="/api", tags=["ingest"])
 
@@ -61,6 +61,20 @@ def refetch(item_id: str, body: RefetchRequest | None = None):
 @router.get("/tasks", response_model=list[Task])
 def recent_tasks(limit: int = 10):
     return ingest.recent_tasks(limit)
+
+
+# Declared before `/tasks/{task_id}` so "stream" isn't read as a task id.
+@router.get("/tasks/stream")
+def stream_tasks(ids: str | None = None):
+    """Progress for every ingest in flight, on one connection (see api/sse.py).
+
+    `ids` — comma-separated task ids the client is tracking, so one that
+    settled while it was disconnected still gets its terminal frame.
+    """
+    watch = [i.strip() for i in (ids or "").split(",") if i.strip()][:100]
+    return StreamingResponse(
+        tasks_progress_events(watch), media_type="text/event-stream"
+    )
 
 
 @router.get("/tasks/{task_id}", response_model=Task)

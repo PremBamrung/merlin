@@ -210,13 +210,22 @@ class VideoExtractor:
     """Handles extraction of video metadata and information."""
 
     @staticmethod
-    def extract_video_id(url: str) -> Optional[str]:
-        """Extract video ID from YouTube URL."""
+    def parse_video_id(url: str) -> str | None:
+        """Extract the video ID from a YouTube URL, without logging.
+
+        For bulk comparisons (e.g. matching a submit against every queued
+        task), where `extract_video_id`'s per-call log lines would be noise.
+        """
         import re
 
         regex = r"(?:youtube\.com\/(?:[^\/\n\s]+\/\S+\/|(?:v|e(?:mbed)?)\/|\S*?[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{11})"
-        match = re.findall(regex, url)
-        video_id = match[0] if match else None
+        match = re.findall(regex, url or "")
+        return match[0] if match else None
+
+    @staticmethod
+    def extract_video_id(url: str) -> Optional[str]:
+        """Extract video ID from YouTube URL."""
+        video_id = VideoExtractor.parse_video_id(url)
         if video_id:
             logger.info(f"Successfully extracted video ID: {video_id}")
         else:

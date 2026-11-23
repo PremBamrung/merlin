@@ -82,7 +82,8 @@ export type TaskFrame =
   | { type: "complete"; task: components["schemas"]["Task"] }
   | { type: "failed"; task: components["schemas"]["Task"] }
   | { type: "cancelled"; task: components["schemas"]["Task"] }
-  | { type: "error"; error: ErrorBody };
+  // `task_id` is set on the shared stream: a tracked id the server doesn't know.
+  | { type: "error"; error: ErrorBody; task_id?: string };
 
 async function* sseRaw(
   path: string,
@@ -110,9 +111,19 @@ async function* sseRaw(
   }
 }
 
-export function taskStream(
-  taskId: string,
+/**
+ * Progress for every ingest in flight, on one connection — frames carry their
+ * task, route them by `task.id`. `ids` are the tasks being tracked, so one that
+ * settled while disconnected still gets its terminal frame.
+ *
+ * One connection, not one per task: over plain http a browser opens at most 6
+ * per host, and six ingests in flight used to hold all of them — a new submit
+ * then sat in the browser's queue until a task finished.
+ */
+export function tasksStream(
+  ids: string[],
   signal?: AbortSignal,
 ): AsyncGenerator<TaskFrame> {
-  return sseRaw(`/api/tasks/${taskId}/stream`, { signal }) as AsyncGenerator<TaskFrame>;
+  const qs = ids.length ? `?ids=${ids.map(encodeURIComponent).join(",")}` : "";
+  return sseRaw(`/api/tasks/stream${qs}`, { signal }) as AsyncGenerator<TaskFrame>;
 }

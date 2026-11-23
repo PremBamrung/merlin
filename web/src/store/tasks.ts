@@ -12,8 +12,8 @@ export type TaskFrameState = { task: Task | null; status: string };
  * The frames live here rather than inside the component that renders them
  * because **four** surfaces show the same progress — the ring around the mark,
  * the Library's Ingesting strip, the home page's Ingesting card, and the
- * Reader's re-summarize row — and a task must only ever be streamed once (each
- * stream is an open connection, and browsers cap those per origin).
+ * Reader's re-summarize row — and every task shares one stream (each stream is
+ * an open connection, and browsers cap those per origin).
  * `TaskStreams` (components/layout/TaskStreams.tsx) is the single writer —
  * including re-attaching to in-flight ingests after a reload; everything else
  * reads.

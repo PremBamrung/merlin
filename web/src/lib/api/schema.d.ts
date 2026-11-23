@@ -597,6 +597,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream Tasks
+         * @description Progress for every ingest in flight, on one connection (see api/sse.py).
+         *
+         *     `ids` — comma-separated task ids the client is tracking, so one that
+         *     settled while it was disconnected still gets its terminal frame.
+         */
+        get: operations["stream_tasks_api_tasks_stream_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks/{task_id}": {
         parameters: {
             query?: never;
@@ -1263,11 +1286,13 @@ export interface components {
         };
         /**
          * IngestYouTubeResponse
-         * @description Either an ingest was started, or the video is already in the library.
+         * @description An ingest was started, is already running, or the video is in the library.
          *
-         *     `status == "started"` → `task_id` is set (poll it). `status == "exists"` →
-         *     nothing was queued; `item_id`/`title` identify the existing item so the
-         *     client can confirm with the user before re-summarising.
+         *     `status == "started"` → `task_id` is set (poll it). `status ==
+         *     "in_progress"` → the same video is already queued/ingesting; `task_id` is
+         *     that task, nothing new was queued. `status == "exists"` → nothing was
+         *     queued; `item_id`/`title` identify the existing item so the client can
+         *     confirm with the user before re-summarising.
          */
         IngestYouTubeResponse: {
             /**
@@ -3121,6 +3146,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Task"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_tasks_api_tasks_stream_get: {
+        parameters: {
+            query?: {
+                ids?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

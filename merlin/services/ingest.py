@@ -9,6 +9,7 @@ metadata and marks the task completed.
 
 from datetime import UTC, datetime
 import json
+import threading
 import uuid
 
 from merlin.config import settings
@@ -31,6 +32,12 @@ from merlin.services.comments import comment_dict
 # Supported summary lengths. "medium" was retired; legacy items may still have
 # it stored, so normalise any unsupported value back to "short".
 _SUMMARY_LENGTHS = ("short", "long")
+
+# Serialises submit_youtube's "is this video already queued?" check with the
+# task insert that follows it, so two near-simultaneous submits of one URL
+# can't both pass the check. The queue is in-process (one server process), so a
+# thread lock is the whole story.
+_submit_lock = threading.Lock()
 
 
 def _normalize_summary_length(length: str | None) -> str:
@@ -202,10 +209,13 @@ def submit_youtube(
 ) -> dict:
     """Validate and enqueue a YouTube ingest.
 
-    Returns one of two dict shapes:
+    Returns one of three dict shapes:
 
     * ``{"status": "started", "task_id": <id>}`` — a fresh ingest (or, with
       ``force=True``, a re-summarise) was queued; poll the task to track it.
+    * ``{"status": "in_progress", "task_id": <id>}`` — the same video is
+      already queued or ingesting (and ``force`` is False), so nothing new was
+      queued; ``task_id`` is the existing task, to track instead.
     * ``{"status": "exists", "item_id": <id>, "title": <title>}`` — the video
       is already in the library with a stored transcript and ``force`` is False,
       so nothing was queued. The caller should confirm with the user before
@@ -228,36 +238,61 @@ def submit_youtube(
     if errors:
         raise ValueError("; ".join(errors))
 
-    # Already ingested? Don't silently re-summarise — surface it so the caller
-    # can ask the user first. With force=True (retry/digest, or a confirmed
-    # redo) re-summarise from the stored transcript instead of re-extracting.
     video_id = VideoExtractor.extract_video_id(url)
-    if video_id:
-        with SessionFactory() as session:
-            existing = KnowledgeItemRepository.get_by_source(
-                session, "youtube", video_id
-            )
-            existing_id = existing.id if existing and existing.raw_content else None
-            existing_title = existing.title if existing else None
-        if existing_id:
-            if not force:
+    with _submit_lock:
+        if video_id:
+            with SessionFactory() as session:
+                # Already queued or ingesting? A second task would redo the
+                # whole ingest (audio transcription included) and then
+                # overwrite the first one's item — hand back the running task.
+                running_id = (
+                    None if force else _inflight_youtube_task(session, video_id)
+                )
+                existing = KnowledgeItemRepository.get_by_source(
+                    session, "youtube", video_id
+                )
+                existing_id = existing.id if existing and existing.raw_content else None
+                existing_title = existing.title if existing else None
+            if running_id:
+                return {"status": "in_progress", "task_id": running_id}
+            # Already ingested? Don't silently re-summarise — surface it so the
+            # caller can ask the user first. With force=True (retry/digest, or
+            # a confirmed redo) re-summarise from the stored transcript instead
+            # of re-extracting.
+            if existing_id:
+                if not force:
+                    return {
+                        "status": "exists",
+                        "item_id": existing_id,
+                        "title": existing_title,
+                    }
                 return {
-                    "status": "exists",
-                    "item_id": existing_id,
-                    "title": existing_title,
+                    "status": "started",
+                    "task_id": resummarize(existing_id, summary_length, languages),
                 }
-            return {
-                "status": "started",
-                "task_id": resummarize(existing_id, summary_length, languages),
-            }
 
-    task_id = task_queue.submit_ingest(
-        plugin=plugin,
-        raw_input=url,
-        options=options,
-        on_complete=persist_result,
-    )
+        task_id = task_queue.submit_ingest(
+            plugin=plugin,
+            raw_input=url,
+            options=options,
+            on_complete=persist_result,
+        )
     return {"status": "started", "task_id": task_id}
+
+
+def _inflight_youtube_task(session, video_id: str) -> str | None:
+    """Id of an unfinished YouTube ingest task for `video_id`, if any.
+
+    Matches on the video id parsed from each task's submitted URL, so
+    ``youtu.be/X`` and ``watch?v=X&t=30`` are the same video.
+    """
+    for task in BackgroundTaskRepository.list_unfinished(session):
+        if task.task_type != "ingest_youtube":
+            continue
+        raw = _parse_json(task.input_data, {}).get("raw_input")
+        if raw and VideoExtractor.parse_video_id(raw) == video_id:
+            return task.id
+    return None
 
 
 def resummarize(
@@ -513,6 +548,28 @@ def recent_tasks(limit: int = 10) -> list[dict]:
             _serialize_task(t)
             for t in BackgroundTaskRepository.list_recent(session, limit=limit)
         ]
+
+
+def ingest_task_snapshot(
+    ids: list[str] | tuple[str, ...] = (), recent: int = 50
+) -> list[dict]:
+    """Ingest-family tasks the shared progress stream reports on, oldest first.
+
+    Every unfinished one, the `recent` newest (so a task that started and
+    finished between two polls is still seen settling), and any of `ids` —
+    the tasks a client is tracking, whatever their age.
+    """
+    with SessionFactory() as session:
+        rows = {t.id: t for t in BackgroundTaskRepository.list_unfinished(session)}
+        for t in BackgroundTaskRepository.list_recent(session, limit=recent):
+            rows.setdefault(t.id, t)
+        for t in BackgroundTaskRepository.get_many(session, list(ids)):
+            rows.setdefault(t.id, t)
+        tasks = sorted(
+            (t for t in rows.values() if is_ingest_task(t.task_type)),
+            key=lambda t: (t.created_at is None, t.created_at),
+        )
+        return [_serialize_task(t) for t in tasks]
 
 
 def get_task(task_id: str) -> dict | None:

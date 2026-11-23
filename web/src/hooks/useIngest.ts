@@ -17,7 +17,9 @@ import { toast } from "@/components/ui/toaster";
  *
  * If the video is already in the library the server returns `status: "exists"`
  * instead of queueing work — we surface a confirmation prompt (carrying the
- * chosen length/languages) so the user decides whether to redo the summary. */
+ * chosen length/languages) so the user decides whether to redo the summary.
+ * If it's already queued or ingesting, `status: "in_progress"` carries the
+ * running task's id, which we track instead of a new one. */
 export function useIngestYouTube() {
   const qc = useQueryClient();
   const addTask = useActiveTasks((s) => s.add);
@@ -44,6 +46,14 @@ export function useIngestYouTube() {
       if (!res.task_id) return;
       addTask(res.task_id);
       qc.invalidateQueries({ queryKey: keys.tasks() });
+      // Same video already queued/ingesting: the server handed back that task
+      // instead of starting a second one. Its row is already on screen.
+      if (res.status === "in_progress") {
+        toast.info("Already in the queue", {
+          description: "That video is already being ingested.",
+        });
+        return;
+      }
       toast.success("Queued ingest", {
         description: `Tracking task ${res.task_id.slice(0, 8)}…`,
         action:

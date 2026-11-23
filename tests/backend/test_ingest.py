@@ -170,3 +170,116 @@ def test_cancel_finished_task_404(client, make_task):
     task_id = make_task(status="completed", progress=100)
     resp = client.post(f"/api/tasks/{task_id}/cancel")
     assert resp.status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# In-flight dedup — the same video can't be queued twice.
+# --------------------------------------------------------------------------- #
+
+import threading  # noqa: E402
+import time  # noqa: E402
+import uuid  # noqa: E402
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture
+def queue_only(client, monkeypatch):
+    """`submit_ingest` persists the queued task row but never runs the plugin."""
+    from merlin.db.engine import SessionFactory
+    from merlin.db.repositories.tasks import BackgroundTaskRepository
+
+    def fake(plugin, raw_input, options, on_complete):
+        task_id = str(uuid.uuid4())
+        time.sleep(0.02)  # widen the check→insert window for the race test
+        with SessionFactory() as s:
+            BackgroundTaskRepository.create(
+                s,
+                task_id=task_id,
+                task_type="ingest_youtube",
+                input_data={"raw_input": raw_input, **options},
+            )
+            s.commit()
+        return task_id
+
+    monkeypatch.setattr("merlin.services.ingest.task_queue.submit_ingest", fake)
+
+
+def _task_count() -> int:
+    from merlin.db.engine import SessionFactory
+    from merlin.db.models import BackgroundTask
+
+    with SessionFactory() as s:
+        return s.query(BackgroundTask).count()
+
+
+def test_resubmitting_a_queued_video_returns_the_running_task(client, queue_only):
+    url = "https://www.youtube.com/watch?v=r4TBuFuLdC8"
+    first = client.post("/api/ingest/youtube", json={"url": url}).json()
+    second = client.post("/api/ingest/youtube", json={"url": url}).json()
+
+    assert first["status"] == "started"
+    assert second == {
+        "status": "in_progress",
+        "task_id": first["task_id"],
+        "item_id": None,
+        "title": None,
+    }
+    assert _task_count() == 1
+
+
+def test_dedup_matches_the_video_not_the_url_spelling(queue_only):
+    from merlin.services import ingest
+
+    first = ingest.submit_youtube("https://youtu.be/hWhOw1oDca8", ["en"])
+    again = ingest.submit_youtube(
+        "https://www.youtube.com/watch?v=hWhOw1oDca8&t=30s", ["fr"], "long"
+    )
+    other = ingest.submit_youtube("https://youtu.be/9YiBEXoP_p4", ["en"])
+
+    assert again == {"status": "in_progress", "task_id": first["task_id"]}
+    assert other["status"] == "started"
+    assert other["task_id"] != first["task_id"]
+
+
+def test_a_finished_task_does_not_block_a_new_submit(queue_only):
+    from merlin.db.engine import SessionFactory
+    from merlin.db.repositories.tasks import BackgroundTaskRepository
+    from merlin.services import ingest
+
+    url = "https://youtu.be/zxm7Mhd7plo"
+    first = ingest.submit_youtube(url, ["en"])
+    with SessionFactory() as s:
+        BackgroundTaskRepository.set_failed(s, first["task_id"], "boom")
+        s.commit()
+
+    again = ingest.submit_youtube(url, ["en"])
+    assert again["status"] == "started"
+    assert again["task_id"] != first["task_id"]
+
+
+def test_concurrent_submits_of_one_video_queue_once(queue_only):
+    from merlin.services import ingest
+
+    url = "https://youtu.be/4PpwXxmqRcA"
+    barrier = threading.Barrier(4)
+    results = []
+
+    def submit():
+        barrier.wait()
+        results.append(ingest.submit_youtube(url, ["en"]))
+
+    threads = [threading.Thread(target=submit) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert sorted(r["status"] for r in results) == [
+        "in_progress",
+        "in_progress",
+        "in_progress",
+        "started",
+    ]
+    assert len({r["task_id"] for r in results}) == 1
+    assert _task_count() == 1

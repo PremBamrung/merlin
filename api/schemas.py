@@ -319,14 +319,16 @@ class TaskIdResponse(BaseModel):
 
 
 class IngestYouTubeResponse(BaseModel):
-    """Either an ingest was started, or the video is already in the library.
+    """An ingest was started, is already running, or the video is in the library.
 
-    `status == "started"` → `task_id` is set (poll it). `status == "exists"` →
-    nothing was queued; `item_id`/`title` identify the existing item so the
-    client can confirm with the user before re-summarising.
+    `status == "started"` → `task_id` is set (poll it). `status ==
+    "in_progress"` → the same video is already queued/ingesting; `task_id` is
+    that task, nothing new was queued. `status == "exists"` → nothing was
+    queued; `item_id`/`title` identify the existing item so the client can
+    confirm with the user before re-summarising.
     """
 
-    status: str = "started"  # "started" | "exists"
+    status: str = "started"  # "started" | "in_progress" | "exists"
     task_id: str | None = None
     item_id: str | None = None
     title: str | None = None
