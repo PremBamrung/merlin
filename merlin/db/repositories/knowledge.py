@@ -129,6 +129,7 @@ class KnowledgeItemRepository:
         channel: str | None = None,
         published_after: datetime | None = None,
         published_before: datetime | None = None,
+        item_ids: list[str] | None = None,
     ) -> tuple[list[KnowledgeItem], int]:
         """Return (items, total_count) with optional filters.
 
@@ -148,8 +149,12 @@ class KnowledgeItemRepository:
         The topic/tag/status filters are applied to the base query *before* the
         search branch, so they hold on every downstream path — the plain sort,
         the fuzzy-title fallback, and the separate ``sort="relevance"`` re-query.
+
+        item_ids: only these items (a chat scoped to a group of takes).
         """
         q = session.query(KnowledgeItem)
+        if item_ids is not None:
+            q = q.filter(KnowledgeItem.id.in_(item_ids))
 
         if source_type:
             q = q.filter(KnowledgeItem.source_type == source_type)

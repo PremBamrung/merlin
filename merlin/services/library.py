@@ -108,7 +108,10 @@ def list_items(
     channel: str | None = None,
     published_after: datetime | None = None,
     published_before: datetime | None = None,
+    item_ids: list[str] | None = None,
 ) -> dict:
+    """A page of items. `item_ids` restricts it to those items (a chat
+    scoped to a group of takes)."""
     from merlin.db.repositories.topics import TopicRepository
 
     with SessionFactory() as session:
@@ -128,6 +131,7 @@ def list_items(
             channel=channel,
             published_after=published_after,
             published_before=published_before,
+            item_ids=item_ids,
         )
         # Batch-load topic assignments for the page (avoids N+1 per card).
         assignments = TopicRepository.assignments_for_items(

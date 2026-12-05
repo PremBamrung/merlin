@@ -71,7 +71,12 @@ def test_get_settings_defaults_come_from_env(client, monkeypatch):
 
     page = client.get("/api/settings").json()
 
-    assert [s["id"] for s in page["sections"]] == ["thinking", "chat", "models"]
+    assert [s["id"] for s in page["sections"]] == [
+        "thinking",
+        "chat",
+        "models",
+        "grouping",
+    ]
     classify = _knob(page, "classify_thinking")
     assert classify == {
         "key": "classify_thinking",

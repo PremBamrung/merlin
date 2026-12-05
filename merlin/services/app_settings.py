@@ -29,6 +29,7 @@ _SECTIONS: list[tuple[str, list[str]]] = [
     ),
     ("chat", ["chat_max_requests"]),
     ("models", ["chat_model", "ingest_model"]),
+    ("grouping", ["group_threshold", "related_threshold", "group_min_items"]),
 ]
 
 _MODELS_TIMEOUT = 5.0

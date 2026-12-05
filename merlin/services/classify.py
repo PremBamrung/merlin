@@ -68,12 +68,14 @@ def _run_structured(schema, system: str, user: str, *, surface: str):
     level = {
         "classify": tunables.get("classify_thinking"),
         "discover": tunables.get("discover_thinking"),
+        # Naming groups of takes is batch discovery work too.
+        "group_name": tunables.get("discover_thinking"),
     }.get(surface)
     agent = Agent(
         build_ingest_model(level),
         output_type=_output_type(schema),
         system_prompt=system,
-        name=surface,  # "classify" | "discover" in traces
+        name=surface,  # classify | discover | group_name in traces
     )
     result = agent.run_sync(user)
     _record_usage(result, surface=surface)

@@ -81,6 +81,10 @@ class ChatFilters(BaseModel):
     tags: list[str] | None = None
     # Scope the chat to a single item, using its full transcript (no RAG).
     item_id: str | None = None
+    # Scope library chat to a set of takes ("Compare these takes"); the label
+    # is the composer chip's and is passed to the model.
+    item_ids: list[str] | None = None
+    scope_label: str | None = None
 
 
 # Chat-history (continuable threads). A message's `parts` are the Vercel AI SDK
@@ -286,6 +290,16 @@ class ItemListResponse(BaseModel):
     per_page: int
 
 
+class RelatedItem(ListItem):
+    similarity: float
+
+
+class RelatedResponse(BaseModel):
+    """The Reader's "Related": nearest items by other authors, best first."""
+
+    items: list[RelatedItem] = Field(default_factory=list)
+
+
 class SearchHit(ListItem):
     """A Library item found by unified search, with why it matched."""
 
@@ -377,6 +391,18 @@ class HomeTopic(BaseModel):
     kind: Literal["new", "unread"]
 
 
+class HomeGroup(BaseModel):
+    """Several takes on one subject among what's new: a "Compare" chip."""
+
+    key: str
+    label: str
+    item_ids: list[str]  # newest first
+    count: int
+    authors: int
+    # How many of them are new since the last visit (or unread).
+    new_count: int
+
+
 class HomeResponse(BaseModel):
     """The chat-first home's "since last time" digest (GET /api/home)."""
 
@@ -388,6 +414,9 @@ class HomeResponse(BaseModel):
     continue_thread: HomeThread | None = None
     busy_topic: HomeTopic | None = None
     saved_revisit: ListItem | None = None
+    groups: list[HomeGroup] = Field(default_factory=list)
+    # A new group's name is being made: look again in a few seconds.
+    groups_pending: bool = False
 
 
 class ChatThreadDetail(BaseModel):
@@ -502,18 +531,18 @@ class ClearFailedResponse(BaseModel):
 
 class SettingItem(BaseModel):
     key: str
-    kind: Literal["thinking", "int", "model"]
-    value: str | int | None = None
+    kind: Literal["thinking", "int", "float", "model"]
+    value: int | float | str | None = None
     # The env value the knob falls back to on reset.
-    default: str | int | None = None
+    default: int | float | str | None = None
     overridden: bool = False
-    min: int | None = None
-    max: int | None = None
+    min: int | float | None = None
+    max: int | float | None = None
     options: list[str] | None = None
 
 
 class SettingsSection(BaseModel):
-    id: Literal["thinking", "chat", "models"]
+    id: Literal["thinking", "chat", "models", "grouping"]
     settings: list[SettingItem]
 
 

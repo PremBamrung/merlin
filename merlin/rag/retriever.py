@@ -101,6 +101,17 @@ def _date_clause(after: str | None, before: str | None, params: dict) -> str:
     return clause
 
 
+def _ids_clause(item_ids: list[str] | None, params: dict) -> str:
+    """SQL restricting ``ki.id`` to `item_ids` (parameterised IN-list); empty
+    when unrestricted. Adds the ids to ``params``."""
+    if item_ids is None:
+        return ""
+    for i, item_id in enumerate(item_ids):
+        params[f"id{i}"] = item_id
+    placeholders = ", ".join(f":id{i}" for i in range(len(item_ids)))
+    return f" AND ki.id IN ({placeholders})"
+
+
 def _outside_dates(published: str | None, after: str | None, before: str | None):
     """True when a YYYY-MM-DD ``published`` date falls outside [after, before]
     — the vector arm's post-hoc counterpart of `_date_clause`."""
@@ -152,9 +163,17 @@ class HybridRetriever:
         *,
         after: str | None = None,
         before: str | None = None,
+        item_ids: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         hits = self.search(
-            session, query, source_types, tag_filters, top_k, after=after, before=before
+            session,
+            query,
+            source_types,
+            tag_filters,
+            top_k,
+            after=after,
+            before=before,
+            item_ids=item_ids,
         )
         return [chunk for chunk, _ in hits]
 
@@ -168,19 +187,24 @@ class HybridRetriever:
         *,
         after: str | None = None,
         before: str | None = None,
+        item_ids: list[str] | None = None,
     ) -> list[tuple[RetrievedChunk, str]]:
         """`retrieve()`, plus which arm found each hit: ``"fts"`` (keyword),
         ``"vector"`` (meaning) or ``"both"`` — for search UIs that say why a
         result matched. ``after``/``before`` (YYYY-MM-DD, inclusive) bound the
-        publication date in both arms."""
+        publication date in both arms. ``item_ids`` restricts both arms to
+        those items (a chat scoped to a set of takes); an empty list matches
+        nothing."""
         top_k = max(1, top_k)
+        if item_ids is not None and not item_ids:
+            return []
         # Each arm contributes a pool of candidates; fuse, rerank, then trim.
         pool = max(top_k, _RERANK_POOL)
         fts_hits = self._fts(
-            session, query, source_types, tag_filters, pool, after, before
+            session, query, source_types, tag_filters, pool, after, before, item_ids
         )
         vec_hits = self._vector(
-            session, query, source_types, tag_filters, pool, after, before
+            session, query, source_types, tag_filters, pool, after, before, item_ids
         )
         lexical = {c.knowledge_item_id for c in fts_hits}
         semantic = {c.knowledge_item_id for c in vec_hits}
@@ -204,6 +228,7 @@ class HybridRetriever:
         limit: int,
         after: str | None = None,
         before: str | None = None,
+        item_ids: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         fts_query = self._build_fts_query(query)
         if not fts_query:
@@ -227,6 +252,7 @@ class HybridRetriever:
             for i, st in enumerate(source_types):
                 params[f"st{i}"] = st
         date_clause = _date_clause(after, before, params)
+        date_clause += _ids_clause(item_ids, params)
 
         # colnum -1 → snippet() auto-picks the first column with a match, so a
         # transcript hit yields a transcript excerpt, a title hit a title one.
@@ -297,6 +323,7 @@ class HybridRetriever:
         limit: int,
         after: str | None = None,
         before: str | None = None,
+        item_ids: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         embedder = get_embedder()
         if not embedder.enabled:
@@ -317,8 +344,11 @@ class HybridRetriever:
         except Exception:
             return []
 
+        allowed = set(item_ids) if item_ids is not None else None
         scored: list[tuple[float, RetrievedChunk]] = []
         for c in candidates:
+            if allowed is not None and c["knowledge_item_id"] not in allowed:
+                continue
             if _tags_excluded(c.get("tags"), tag_filters):
                 continue
             published = _ymd(c.get("published_at"))
@@ -420,6 +450,7 @@ class HybridRetriever:
         *,
         after: str | None = None,
         before: str | None = None,
+        item_ids: list[str] | None = None,
     ) -> int:
         """Total items matching `query` (+ optional source_type) — a coverage
         signal for the caller. Mirrors the FTS MATCH/source/date filters only; the
@@ -436,7 +467,10 @@ class HybridRetriever:
             source_clause = f"AND ki.source_type IN ({placeholders})"
             for i, st in enumerate(source_types):
                 params[f"st{i}"] = st
+        if item_ids is not None and not item_ids:
+            return 0
         date_clause = _date_clause(after, before, params)
+        date_clause += _ids_clause(item_ids, params)
         sql = text(
             f"""
             SELECT count(*)

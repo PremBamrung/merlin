@@ -1,6 +1,7 @@
 """The chat-first home's "since last time" digest (docs/WEB_PORT_PLAN.md
 Batch E): what arrived since the client's last visit, what's still waiting,
-the conversation to pick up, and the topic that moved most.
+the conversation to pick up, the topic that moved most, and the groups of
+several takes on one subject among what's new (`services.groups`).
 
 `since` is held by the client (its last visit); there is no server-side
 marker. "New" means surfaced at or after it — a fresh ingest, a re-summarise
@@ -13,9 +14,10 @@ from datetime import UTC, datetime
 
 from sqlalchemy import func
 
+from merlin.core.logging import logger
 from merlin.db.engine import SessionFactory
 from merlin.db.models import ItemTopic, KnowledgeItem, Topic
-from merlin.services import chat_history
+from merlin.services import chat_history, groups
 from merlin.services.library import serialize_item
 
 STRIP_SIZE = 5
@@ -98,6 +100,16 @@ def digest(since: datetime) -> dict:
         )
         saved_revisit = serialize_item(saved, topics=[]) if saved else None
 
+        # Groups of takes among what the home is about: the new items, or the
+        # unread ones when nothing is new (the same rule as the strip).
+        anchor_ids = [
+            row[0]
+            for row in (new_q if new_since_count else unread_q)
+            .order_by(KnowledgeItem.surfaced_at.desc())
+            .with_entities(KnowledgeItem.id)
+            .limit(groups.ANCHOR_LIMIT)
+        ]
+
     threads = chat_history.list_threads()
     continue_thread = None
     if threads:
@@ -118,4 +130,16 @@ def digest(since: datetime) -> dict:
             else None
         ),
         "saved_revisit": saved_revisit,
+        **_groups(anchor_ids),
     }
+
+
+def _groups(anchor_ids: list[str]) -> dict:
+    """`groups` + `groups_pending`. Best-effort: the home never fails
+    because grouping did."""
+    try:
+        found = groups.home_groups(anchor_ids)
+    except Exception:
+        logger.warning("Home groups failed", exc_info=True)
+        found = {"groups": [], "pending": False}
+    return {"groups": found["groups"], "groups_pending": found["pending"]}

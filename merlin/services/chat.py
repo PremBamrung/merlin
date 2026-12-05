@@ -42,11 +42,26 @@ __all__ = [
 def deps_from_filters(filters: dict | None) -> ChatDeps:
     """Build the per-run dependencies from the chat's FilterBar selections."""
     filters = filters or {}
-    return ChatDeps(
+    deps = ChatDeps(
         source_types=filters.get("source_types") or None,
         tags=filters.get("tags") or None,
         thinking=filters.get("thinking") or None,
     )
+    # "Compare these takes": search and browse only see these items, and the
+    # instructions list them. Unknown ids are dropped; if none are left the
+    # chat scopes to nothing rather than silently widening to the library.
+    item_ids = filters.get("item_ids")
+    if isinstance(item_ids, list) and item_ids:
+        from merlin.services import groups
+
+        items = groups.scope_items(item_ids)
+        deps.item_ids = [m["id"] for m in items]
+        label = filters.get("scope_label")
+        deps.scope = {
+            "label": str(label)[:200] if label else None,
+            "items": items,
+        }
+    return deps
 
 
 def deps_from_request(body: dict | None) -> ChatDeps:

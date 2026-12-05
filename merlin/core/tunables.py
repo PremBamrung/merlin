@@ -37,10 +37,10 @@ _STATE_KEY = "settings"
 @dataclass(frozen=True)
 class Tunable:
     key: str
-    kind: str  # "thinking" | "int" | "model"
+    kind: str  # "thinking" | "int" | "float" | "model"
     default: Callable[[], Any]
-    min: int | None = None
-    max: int | None = None
+    min: float | None = None
+    max: float | None = None
 
 
 TUNABLES: dict[str, Tunable] = {
@@ -66,6 +66,25 @@ TUNABLES: dict[str, Tunable] = {
             max=50,
         ),
         Tunable("chat_model", "model", lambda: settings.chat_model_name),
+        # Groups of takes: cosine thresholds on the stored item vectors, plus
+        # the smallest group the home page suggests (services/groups.py).
+        Tunable(
+            "group_threshold",
+            "float",
+            lambda: settings.group_threshold,
+            min=0.5,
+            max=0.99,
+        ),
+        Tunable(
+            "related_threshold",
+            "float",
+            lambda: settings.related_threshold,
+            min=0.5,
+            max=0.99,
+        ),
+        Tunable(
+            "group_min_items", "int", lambda: settings.group_min_items, min=2, max=20
+        ),
         Tunable("ingest_model", "model", lambda: settings.ingest_model_name),
         # Derived, not shown as a knob: the context window of an overridden chat
         # model (looked up when it's picked), so the context meter stays right.
@@ -117,6 +136,15 @@ def validate(key: str, value: Any) -> Any:
     if t.kind == "int":
         if isinstance(value, bool) or not isinstance(value, int):
             raise ValueError(f"{key} must be a whole number.")
+        if (t.min is not None and value < t.min) or (
+            t.max is not None and value > t.max
+        ):
+            raise ValueError(f"{key} must be between {t.min} and {t.max}.")
+        return value
+    if t.kind == "float":
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ValueError(f"{key} must be a number.")
+        value = float(value)
         if (t.min is not None and value < t.min) or (
             t.max is not None and value > t.max
         ):

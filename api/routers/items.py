@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query, Response
 
-from merlin.services import comments, library, topics as topics_service
+from merlin.services import comments, groups, library, topics as topics_service
 
 from ..errors import not_found
 from ..schemas import (
@@ -20,6 +20,7 @@ from ..schemas import (
     ItemTopicsResponse,
     ListItem,
     NameCount,
+    RelatedResponse,
     SetItemTopicsRequest,
     UpdateItemRequest,
 )
@@ -98,6 +99,15 @@ def clear_summary(item_id: str):
     if not library.clear_summary(item_id):
         raise not_found("Item not found.")
     return Response(status_code=204)
+
+
+@router.get("/items/{item_id}/related", response_model=RelatedResponse)
+def related_items(item_id: str):
+    """The Reader's "Related": the nearest items by other authors."""
+    result = groups.related(item_id)
+    if result is None:
+        raise not_found("Item not found.")
+    return result
 
 
 @router.get("/items/{item_id}/comments", response_model=CommentsResponse)

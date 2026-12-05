@@ -143,6 +143,19 @@ class Settings(BaseSettings):
     # to disable the auto-heal and rely solely on scripts/backfill_embeddings.py.
     embedding_auto_heal: bool = True
 
+    # Groups of takes (services/groups.py): items on one specific subject from
+    # several authors, found live from the stored vectors for the home page's
+    # "Compare N takes" chip and the Reader's "Related" panel. Cosine
+    # thresholds are tied to the embedding model (set on Jina v5 by the spike
+    # in docs/STORIES_PLAN.md §3.4) and can be overridden from the Settings
+    # page (core/tunables.py).
+    # Pairwise similarity for items to form a group.
+    group_threshold: float = 0.80
+    # Reader "Related": nearest other-author items above this similarity.
+    related_threshold: float = 0.75
+    # Fewest items a group needs to be suggested.
+    group_min_items: int = 3
+
     # App
     app_password: str = ""
     log_level: str = "INFO"

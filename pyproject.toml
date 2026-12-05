@@ -36,6 +36,9 @@ dependencies = [
     # httpx instrumentor already come in via pydantic-ai -> logfire.
     "opentelemetry-sdk>=1.39.1",
     "opentelemetry-instrumentation-requests>=0.60b1",
+    # Groups of takes (merlin/services/groups.py): cosine matrix + clustering
+    # over the stored item vectors (merlin/core/vectors.py).
+    "numpy>=2.4.6",
 ]
 
 [tool.uv]

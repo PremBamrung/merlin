@@ -71,11 +71,17 @@ class ChatDeps:
 
     `thinking` is the composer's thinking level (None → the model's default);
     `StepThinking` applies it per step of the tool loop.
+
+    `item_ids` scopes search and browse to those items (None = the whole
+    library): "Compare these takes". `scope` is its label and items, listed
+    in the instructions so the model knows the takes up front.
     """
 
     source_types: list[str] | None = None
     tags: list[str] | None = None
     thinking: str | None = None
+    item_ids: list[str] | None = None
+    scope: dict | None = None
     tz: tzinfo | None = None
     user_times: list[datetime | None] = field(default_factory=list)
     cited: dict[str, dict] = field(default_factory=dict)
@@ -277,6 +283,32 @@ def current_date(ctx: RunContext[ChatDeps]) -> str:
 
 
 @agent.instructions
+def scope_notice(ctx: RunContext[ChatDeps]) -> str:
+    """When the chat is scoped to a set of takes, say so and list them."""
+    if ctx.deps.item_ids is None:
+        return ""
+    scope = ctx.deps.scope or {}
+    items = scope.get("items") or []
+    if not items:
+        return (
+            "This chat was scoped to items that are no longer in the library, "
+            "so the library search returns nothing. Tell the user."
+        )
+    lines = [
+        f"- [#{m['id']}] {m.get('title') or 'Untitled'} — "
+        f"{m.get('author') or 'unknown'}, {(m.get('published_at') or '')[:10]}"
+        for m in items
+    ]
+    about = f' on "{scope["label"]}"' if scope.get("label") else ""
+    return (
+        f"This chat is scoped to {len(lines)} takes{about}, mostly by different "
+        "authors. search_library and browse_library only return these items; "
+        "read them with get_items / get_item. Compare the authors when it "
+        "helps, and say who holds which view.\n" + "\n".join(lines)
+    )
+
+
+@agent.instructions
 def budget_notice(ctx: RunContext[ChatDeps]) -> str:
     """Once over budget, tell the model to wrap up with what it has."""
     return _BUDGET_REFUSAL if _over_budget(ctx) else ""
@@ -339,6 +371,7 @@ def search_library(
                 source_types=eff_source_types,
                 tag_filters=eff_tags,
                 top_k=top_k,
+                item_ids=ctx.deps.item_ids,
                 **bounds,
             )
             # Exact total is meaningful only without post-hoc tag filtering
@@ -346,7 +379,13 @@ def search_library(
             total = (
                 None
                 if eff_tags
-                else _retriever.count(db, query, eff_source_types, **bounds)
+                else _retriever.count(
+                    db,
+                    query,
+                    eff_source_types,
+                    item_ids=ctx.deps.item_ids,
+                    **bounds,
+                )
             )
         if not chunks:
             return f"No items in the library matched the search {query!r}."
@@ -540,6 +579,7 @@ def browse_library(
             status="completed",
             sort=sort,
             per_page=limit,
+            item_ids=ctx.deps.item_ids,
             published_after=(
                 datetime.combine(date.fromisoformat(after_d), time.min)
                 if after_d

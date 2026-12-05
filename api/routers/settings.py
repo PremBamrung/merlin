@@ -22,7 +22,7 @@ def get_settings():
 
 
 @router.patch("", response_model=SettingsResponse)
-def update_settings(patch: dict[str, str | int | None] = Body(...)):
+def update_settings(patch: dict[str, str | int | float | None] = Body(...)):
     return app_settings.update_settings(patch)
 
 
