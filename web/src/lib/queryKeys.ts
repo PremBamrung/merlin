@@ -10,6 +10,8 @@ export const keys = {
   itemsInfinite: (q: ItemQuery) => ["items", "infinite", q] as const,
   item: (id: string) => ["item", id] as const,
   comments: (id: string) => ["comments", id] as const,
+  // Under "items" so a new ingest (a new near neighbour) refreshes it too.
+  related: (id: string) => ["items", "related", id] as const,
   tags: () => ["tags"] as const,
   sourceTypes: () => ["sourceTypes"] as const,
   tasks: () => ["tasks"] as const,

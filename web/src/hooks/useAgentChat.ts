@@ -6,12 +6,17 @@ import { useUi, type ThinkingLevel } from "@/store/ui";
 /**
  * Chat filters sent alongside the AI SDK message payload (the backend's request
  * model tolerates this extra `filters` field). `item_id` scopes the chat to a
- * single item (Reader); `source_types`/`tags` come from the FilterBar.
+ * single item (Reader), `item_ids` to a set of takes ("Compare these");
+ * `source_types`/`tags` come from the FilterBar.
  */
 export type ChatFilters = {
   source_types?: string[] | null;
   tags?: string[] | null;
   item_id?: string | null;
+  /** "Compare these takes": search and browse only see these items. The
+   *  label names them on the composer chip and in the model's instructions. */
+  item_ids?: string[] | null;
+  scope_label?: string | null;
   /** Thinking level for this message — attached by `useAgentChat` from the
    * stored preference; the backend ignores it when unsupported. */
   thinking?: ThinkingLevel | null;

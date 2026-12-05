@@ -132,7 +132,9 @@ export const Composer = forwardRef<
 });
 
 function hasFilters(f: ChatFilters): boolean {
-  return (f.source_types?.length ?? 0) + (f.tags?.length ?? 0) > 0;
+  return (
+    (f.source_types?.length ?? 0) + (f.tags?.length ?? 0) + (f.item_ids?.length ?? 0) > 0
+  );
 }
 
 function Token({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
@@ -158,14 +160,20 @@ function ScopeTokens({
     <button
       key={label}
       onClick={onRemove}
-      className="inline-flex h-[26px] items-center gap-1.5 rounded-[7px] border border-ui-token-border bg-ui-token-bg px-[9px] font-mono text-[12px] font-medium leading-none text-fg transition-colors hover:border-border-strong"
+      className="inline-flex h-[26px] max-w-full items-center gap-1.5 rounded-[7px] border border-ui-token-border bg-ui-token-bg px-[9px] font-mono text-[12px] font-medium leading-none text-fg transition-colors hover:border-border-strong"
       aria-label={`Remove ${label}`}
     >
-      {label} <X className="size-3 text-ui-token-icon" />
+      <span className="min-w-0 truncate">{label}</span>{" "}
+      <X className="size-3 shrink-0 text-ui-token-icon" />
     </button>
   );
   return (
     <>
+      {!!filters.item_ids?.length &&
+        chip(
+          `${filters.item_ids.length} takes${filters.scope_label ? `: ${filters.scope_label}` : ""}`,
+          () => setFilters({ ...filters, item_ids: null, scope_label: null }),
+        )}
       {sources.map((s) =>
         chip(s, () => setFilters({ ...filters, source_types: sources.filter((x) => x !== s) })),
       )}

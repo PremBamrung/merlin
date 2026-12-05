@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   ChevronRight,
+  Layers,
   Library,
   MessageSquare,
   Plus,
@@ -24,7 +25,8 @@ import { useUi } from "@/store/ui";
 import { useItemHref } from "@/hooks/useItemHref";
 import { stripCitationMarkers } from "@/lib/citationMarkers";
 import type { ChatFilters } from "@/hooks/useAgentChat";
-import type { HomeDigest, ListItem } from "@/lib/api/endpoints";
+import type { HomeDigest, HomeGroup, ListItem } from "@/lib/api/endpoints";
+import { compareInChat } from "@/lib/compare";
 import { formatDuration, relDate, thumbnailUrl, thousands } from "@/lib/format";
 import { markVisited, readLastVisit, sinceLabel } from "@/lib/lastVisit";
 import { cn, randomId } from "@/lib/utils";
@@ -109,7 +111,13 @@ export default function HomeRoute() {
           />
         </div>
 
-        {!firstRun && <Suggestions home={home} onPick={ask} />}
+        {!firstRun && (
+          <Suggestions
+            home={home}
+            onPick={ask}
+            onCompare={(g) => compareInChat(navigate, g.item_ids, g.label)}
+          />
+        )}
         {firstRun && <GettingStarted />}
 
         {showCards && (
@@ -233,12 +241,30 @@ function SinceLine({ since, home }: { since: Date; home?: HomeDigest }) {
   );
 }
 
-type Suggestion = { text: string; badge?: string; gold?: boolean };
+type Suggestion = { text: string; badge?: string; gold?: boolean; group?: HomeGroup };
 
-/** Made from what's new — templated, no LLM call (plan: "no LLM in v1"). */
-function Suggestions({ home, onPick }: { home?: HomeDigest; onPick: (q: string) => void }) {
+/** Made from what's new: groups of several takes on one subject first ("Compare
+ *  4 takes on …", which opens a chat scoped to them), then templated
+ *  questions. No LLM call here: a group shows once the server has named it. */
+function Suggestions({
+  home,
+  onPick,
+  onCompare,
+}: {
+  home?: HomeDigest;
+  onPick: (q: string) => void;
+  onCompare: (g: HomeGroup) => void;
+}) {
   const items = useMemo<Suggestion[]>(() => {
     const out: Suggestion[] = [];
+    const fresh = home?.strip_kind === "new";
+    for (const g of home?.groups ?? [])
+      out.push({
+        text: `Compare ${g.count} takes on ${g.label}`,
+        badge: `${g.authors} authors · ${g.new_count} ${fresh ? "new" : "unread"}`,
+        gold: fresh,
+        group: g,
+      });
     const t = home?.busy_topic;
     if (t)
       out.push({
@@ -257,11 +283,15 @@ function Suggestions({ home, onPick }: { home?: HomeDigest; onPick: (q: string) 
     <div className="mt-4 flex flex-col gap-1.5 md:flex-row md:flex-wrap md:justify-center md:gap-2">
       {items.map((s) => (
         <button
-          key={s.text}
-          onClick={() => onPick(s.text)}
+          key={s.group?.key ?? s.text}
+          onClick={() => (s.group ? onCompare(s.group) : onPick(s.text))}
           className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-border px-3.5 py-1.5 text-left text-[14px] leading-5 text-fg-muted transition-colors hover:border-border-strong hover:bg-surface hover:text-fg md:min-h-9 md:rounded-full"
         >
-          <Library className="size-[15px] shrink-0 text-ui-icon" strokeWidth={1.75} />
+          {s.group ? (
+            <Layers className="size-[15px] shrink-0 text-ui-icon" strokeWidth={1.75} />
+          ) : (
+            <Library className="size-[15px] shrink-0 text-ui-icon" strokeWidth={1.75} />
+          )}
           <span className="min-w-0">{s.text}</span>
           {s.badge && (
             <span

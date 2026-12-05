@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Brain, Cpu, MessageSquare, Minus, Plus, RotateCcw } from "lucide-react";
+import { Brain, Cpu, Layers, MessageSquare, Minus, Plus, RotateCcw } from "lucide-react";
 import { useSettings, useSettingsModels, useUpdateSettings } from "@/hooks/useSettings";
 import type { AppSettings, ModelOption, SettingItem } from "@/lib/api/endpoints";
 import { PanelSlot } from "@/components/layout/panel";
@@ -33,6 +33,11 @@ const SECTIONS: Record<SectionId, { title: string; sub: string; icon: typeof Bra
     sub: "Which of your LiteLLM proxy's models each job uses.",
     icon: Cpu,
   },
+  grouping: {
+    title: "Grouping",
+    sub: "How alike items must be (cosine similarity of their embeddings) to count as takes on one subject. Higher is stricter. Tuned for Jina v5: change the embedding model and these need re-tuning.",
+    icon: Layers,
+  },
 };
 
 const KNOBS: Record<string, { label: string; hint: string }> = {
@@ -60,6 +65,18 @@ const KNOBS: Record<string, { label: string; hint: string }> = {
   ingest_model: {
     label: "Ingest model",
     hint: "Summaries, tags & topics, and topic discovery.",
+  },
+  group_threshold: {
+    label: "Group",
+    hint: "How close items must be to form a group: the home page's “Compare N takes” chip.",
+  },
+  related_threshold: {
+    label: "Related",
+    hint: "The Reader's Related panel: other authors' items at least this close.",
+  },
+  group_min_items: {
+    label: "Smallest group",
+    hint: "Items a group needs, from at least two authors, before the home page suggests it.",
   },
 };
 
@@ -100,7 +117,7 @@ export default function SettingsRoute() {
               disabled={!settings.data!.thinking_supported}
               onChange={(v) => save(item.key, v)}
             />
-          ) : item.kind === "int" ? (
+          ) : item.kind === "int" || item.kind === "float" ? (
             <NumberControl item={item} onChange={(v) => save(item.key, v)} />
           ) : (
             <ModelControl
@@ -279,6 +296,11 @@ function NumberControl({ item, onChange }: { item: SettingItem; onChange: (v: nu
   const value = Number(item.value);
   const min = item.min ?? 1;
   const max = item.max ?? 999;
+  // Whole numbers step by 1; thresholds (floats) by 0.01, shown to 2 places.
+  const isFloat = item.kind === "float";
+  const step = isFloat ? 0.01 : 1;
+  const round = (n: number) => (isFloat ? Math.round(n * 100) / 100 : Math.round(n));
+  const shown = isFloat ? value.toFixed(2) : String(value);
   // A local draft only while typing (null otherwise), so the field always
   // shows the saved value when it isn't being edited.
   const [draft, setDraft] = useState<string | null>(null);
@@ -286,21 +308,22 @@ function NumberControl({ item, onChange }: { item: SettingItem; onChange: (v: nu
   const commit = (n: number) => {
     setDraft(null);
     if (!Number.isFinite(n)) return;
-    const clamped = Math.min(max, Math.max(min, Math.round(n)));
+    const clamped = Math.min(max, Math.max(min, round(n)));
     if (clamped !== value) onChange(clamped);
   };
 
   return (
     <div className="inline-flex items-center rounded-[9px] border border-border bg-bg p-[3px]">
-      <StepButton label="Decrease" disabled={value <= min} onClick={() => commit(value - 1)}>
+      <StepButton label="Decrease" disabled={value <= min} onClick={() => commit(value - step)}>
         <Minus className="size-3.5" />
       </StepButton>
       <input
         type="number"
-        inputMode="numeric"
+        inputMode={isFloat ? "decimal" : "numeric"}
         min={min}
         max={max}
-        value={draft ?? String(value)}
+        step={step}
+        value={draft ?? shown}
         aria-labelledby={`knob-${item.key}`}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => (draft === null || draft.trim() === "" ? setDraft(null) : commit(Number(draft)))}
@@ -310,7 +333,7 @@ function NumberControl({ item, onChange }: { item: SettingItem; onChange: (v: nu
         }}
         className="h-[30px] w-14 bg-transparent text-center font-mono text-[14px] tabular-nums text-fg outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
       />
-      <StepButton label="Increase" disabled={value >= max} onClick={() => commit(value + 1)}>
+      <StepButton label="Increase" disabled={value >= max} onClick={() => commit(value + step)}>
         <Plus className="size-3.5" />
       </StepButton>
     </div>

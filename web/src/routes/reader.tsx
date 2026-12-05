@@ -56,6 +56,7 @@ import { Markdown } from "@/components/common/Markdown";
 import { TagInput } from "@/components/items/TagInput";
 import { Transcript } from "@/components/reader/Transcript";
 import { Comments } from "@/components/reader/Comments";
+import { Related } from "@/components/reader/Related";
 // Lazy so the Vercel AI SDK loads only when a Reader chat is actually shown.
 const ItemChat = lazy(() =>
   import("@/components/chat/ItemChat").then((m) => ({ default: m.ItemChat })),
@@ -555,6 +556,13 @@ function Reader({
           </Tabs>
         </div>
 
+        {/* Phones: "Related" reads best once you've read the summary. */}
+        {!wide && (
+          <div className="order-4 empty:hidden">
+            <Related itemId={item.id} title={item.title} />
+          </div>
+        )}
+
         {/* Context rail — thumbnail, details, topics. order-2 puts it above the
             summary on mobile; on desktop it's the right column spanning both rows. */}
         <aside className="order-2 lg:order-none lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:sticky lg:top-20 lg:self-start">
@@ -608,6 +616,11 @@ function Reader({
                 )}
               </a>
             )}
+
+            {/* From lg the rail holds it — above Details, because the rail is
+                sticky and its foot stays out of reach until the article ends.
+                Phones get it after the summary. */}
+            {wide && <Related itemId={item.id} title={item.title} />}
 
             <div>
               <p className="eyebrow mb-3">Details</p>

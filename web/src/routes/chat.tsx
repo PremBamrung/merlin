@@ -514,6 +514,8 @@ function normalizeFilters(f: ChatFilters): ChatFilters {
   return {
     source_types: f.source_types?.length ? f.source_types : null,
     tags: f.tags?.length ? f.tags : null,
+    item_ids: f.item_ids?.length ? f.item_ids : null,
+    scope_label: f.item_ids?.length ? (f.scope_label ?? null) : null,
   };
 }
 

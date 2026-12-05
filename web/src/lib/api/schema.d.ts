@@ -91,6 +91,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/items/{item_id}/related": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Related Items
+         * @description The Reader's "Related": the nearest items by other authors.
+         */
+        get: operations["related_items_api_items__item_id__related_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/items/{item_id}/comments": {
         parameters: {
             query?: never;
@@ -1154,6 +1174,24 @@ export interface components {
             chat_thinking: boolean;
         };
         /**
+         * HomeGroup
+         * @description Several takes on one subject among what's new: a "Compare" chip.
+         */
+        HomeGroup: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Item Ids */
+            item_ids: string[];
+            /** Count */
+            count: number;
+            /** Authors */
+            authors: number;
+            /** New Count */
+            new_count: number;
+        };
+        /**
          * HomeResponse
          * @description The chat-first home's "since last time" digest (GET /api/home).
          */
@@ -1174,6 +1212,13 @@ export interface components {
             continue_thread?: components["schemas"]["HomeThread"] | null;
             busy_topic?: components["schemas"]["HomeTopic"] | null;
             saved_revisit?: components["schemas"]["ListItem"] | null;
+            /** Groups */
+            groups?: components["schemas"]["HomeGroup"][];
+            /**
+             * Groups Pending
+             * @default false
+             */
+            groups_pending: boolean;
         };
         /**
          * HomeThread
@@ -1543,6 +1588,85 @@ export interface components {
             /** Languages */
             languages?: string[] | null;
         };
+        /** RelatedItem */
+        RelatedItem: {
+            /** Id */
+            id: string;
+            /** Source Type */
+            source_type: string;
+            /** Source Id */
+            source_id: string;
+            /** Title */
+            title?: string | null;
+            /** Author */
+            author?: string | null;
+            /** Published At */
+            published_at?: string | null;
+            /** Ingested At */
+            ingested_at?: string | null;
+            /** Surfaced At */
+            surfaced_at?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Summary Length */
+            summary_length?: string | null;
+            /** Tags */
+            tags?: string[];
+            /** Topics */
+            topics?: components["schemas"]["ItemTopicRef"][];
+            /** Sections */
+            sections?: {
+                [key: string]: unknown;
+            };
+            /** Llm Model */
+            llm_model?: string | null;
+            /** Word Count */
+            word_count?: number | null;
+            /** Status */
+            status?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /** Read At */
+            read_at?: string | null;
+            /** Saved At */
+            saved_at?: string | null;
+            /** Channel */
+            channel?: string | null;
+            /** Views */
+            views?: number | null;
+            /** Duration */
+            duration?: number | string | null;
+            /** Subscribers */
+            subscribers?: number | string | null;
+            /** Videos Count */
+            videos_count?: number | string | null;
+            /** Thumbnail Url */
+            thumbnail_url?: string | null;
+            /** Detected Language */
+            detected_language?: string | null;
+            /** Transcript Language */
+            transcript_language?: string | null;
+            /** Transcript Source */
+            transcript_source?: string | null;
+            /** Summary Language */
+            summary_language?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Timestamps */
+            timestamps?: {
+                [key: string]: unknown;
+            };
+            /** Similarity */
+            similarity: number;
+        };
+        /**
+         * RelatedResponse
+         * @description The Reader's "Related": nearest items by other authors, best first.
+         */
+        RelatedResponse: {
+            /** Items */
+            items?: components["schemas"]["RelatedItem"][];
+        };
         /** RenameThreadRequest */
         RenameThreadRequest: {
             /** Title */
@@ -1697,11 +1821,11 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "thinking" | "int" | "model";
+            kind: "thinking" | "int" | "float" | "model";
             /** Value */
-            value?: string | number | null;
+            value?: number | string | null;
             /** Default */
-            default?: string | number | null;
+            default?: number | string | null;
             /**
              * Overridden
              * @default false
@@ -1729,7 +1853,7 @@ export interface components {
              * Id
              * @enum {string}
              */
-            id: "thinking" | "chat" | "models";
+            id: "thinking" | "chat" | "models" | "grouping";
             /** Settings */
             settings: components["schemas"]["SettingItem"][];
         };
@@ -2198,6 +2322,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    related_items_api_items__item_id__related_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelatedResponse"];
+                };
             };
             /** @description Validation Error */
             422: {

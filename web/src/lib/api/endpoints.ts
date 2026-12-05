@@ -56,6 +56,7 @@ export const searchLibrary = (q: string, limit = 20, source_type?: string) =>
 
 // --- Home digest ("since last time") -----------------------------------------
 export type HomeDigest = components["schemas"]["HomeResponse"];
+export type HomeGroup = components["schemas"]["HomeGroup"];
 
 export const getHome = (since: string) => client.get<HomeDigest>("/api/home", { since });
 
@@ -74,6 +75,9 @@ export type Comment = components["schemas"]["Comment"];
 export type Comments = components["schemas"]["CommentsResponse"];
 
 export const getComments = (id: string) => client.get<Comments>(`/api/items/${id}/comments`);
+/** The Reader's "Related": nearest items by other authors, best first. */
+export type Related = components["schemas"]["RelatedResponse"];
+export const getRelated = (id: string) => client.get<Related>(`/api/items/${id}/related`);
 /** Re-fetch from YouTube (synchronous, a few seconds) and replace the stored set. */
 export const refreshComments = (id: string) =>
   client.post<Comments>(`/api/items/${id}/comments/refresh`);
