@@ -101,14 +101,30 @@ const BLOCK_START = /^\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>|---|\*\*\*|___)/;
 const TRAILING_LABEL = /\s*\*\*\d+\.\s*[^*]+\*\*:?\s*$/;
 /** Below this, a "sentence" is a false split ("e.g.", "U.S.", "No. 3"). */
 const MIN_SENTENCE = 25;
+/** Sentence ends the segmenter misses because of markdown bold: a period then
+ *  a bold run starting a lowercase name ("… patterns. **webgoatguy** shows"),
+ *  or a period inside a closing bold ("… workflows.** The speaker"). The split
+ *  keeps the whitespace on the earlier part, so gluing back is lossless. */
+const BOLD_BOUNDARY = /(?<=[.!?…]\s+)(?=\*\*\S)|(?<=[.!?…]\*\*\s+)(?=\S)/;
 /** Abbreviations that end in a period without ending the sentence. */
 const ABBREV_END = /(?:\b(?:e\.g|i\.e|etc|vs|cf|approx|Dr|Mr|Mrs|Ms|St|Jr|Sr|No|n°|M|Mme|p\.ex)\.|\b[A-Z]\.(?:[A-Z]\.)*)\s*$/;
 
 function sentences(text: string): string[] {
   const Seg = (Intl as { Segmenter?: typeof Intl.Segmenter }).Segmenter;
-  const raw = Seg
-    ? Array.from(new Seg(undefined, { granularity: "sentence" }).segment(text), (s) => s.segment)
-    : text.split(/(?<=[.!?…])\s+(?=[A-ZÀ-ÖØ-Þ*«"“])/);
+  const raw = (
+    Seg
+      ? Array.from(new Seg(undefined, { granularity: "sentence" }).segment(text), (s) => s.segment)
+      : text.split(/(?<=[.!?…])\s+(?=[A-ZÀ-ÖØ-Þ*«"“])/)
+  ).flatMap((seg) => seg.split(BOLD_BOUNDARY));
+  // The segmenter can break between "." and a closing "**" ("…engineers." +
+  // "** The speaker…"): hand that "**" back to the sentence it closes.
+  for (let i = 1; i < raw.length; i++) {
+    const m = /^\*\*(\s+)/.exec(raw[i]);
+    if (m && (raw[i - 1].match(/\*\*/g)?.length ?? 0) % 2 === 1) {
+      raw[i - 1] += "**" + m[1];
+      raw[i] = raw[i].slice(m[0].length);
+    }
+  }
   const out: string[] = [];
   for (const seg of raw) {
     const prev = out.at(-1);
