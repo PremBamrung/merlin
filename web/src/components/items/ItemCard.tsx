@@ -5,7 +5,7 @@ import { ImageOff, Star } from "lucide-react";
 import type { ListItem } from "@/lib/api/endpoints";
 import { StatusDot } from "@/components/common/StatusDot";
 import { Highlight } from "@/components/common/Highlight";
-import { normalizeSummary } from "@/lib/summary";
+import { normalizeSummary, splitOverview } from "@/lib/summary";
 import {
   relDate,
   formatDuration,
@@ -130,7 +130,7 @@ export function ItemCard({
           {isFailed ? (
             (item.error_message ?? "Ingest failed.")
           ) : (
-            <Highlight text={shortText(cleanSnippet(item.summary), 160)} term={highlight} />
+            <Highlight text={shortText(cleanSnippet(item.summary, highlight), 160)} term={highlight} />
           )}
         </p>
       )}
@@ -138,9 +138,16 @@ export function ItemCard({
   );
 }
 
-/** A card snippet is plain prose: no markdown, no "Overview" label. */
-function cleanSnippet(summary: string | null | undefined): string {
-  return stripMarkdown(normalizeSummary(summary));
+/** A card snippet is plain prose: no markdown, no "Overview" label. It leads
+ *  with the overview's takeaway (the main insight) when the overview splits —
+ *  unless a search term only appears earlier, so the match stays visible. */
+function cleanSnippet(summary: string | null | undefined, term?: string | null): string {
+  const normalized = normalizeSummary(summary);
+  const takeaway = splitOverview(normalized)?.takeaway;
+  if (!takeaway) return stripMarkdown(normalized);
+  const plain = stripMarkdown(takeaway);
+  const q = term?.trim().toLowerCase();
+  return q && !plain.toLowerCase().includes(q) ? stripMarkdown(normalized) : plain;
 }
 
 /** Compact list-row variant of an item (Library list view). */

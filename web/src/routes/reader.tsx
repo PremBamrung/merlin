@@ -52,7 +52,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { Markdown } from "@/components/common/Markdown";
+import { SummaryMarkdown } from "@/components/common/SummaryMarkdown";
 import { TagInput } from "@/components/items/TagInput";
 import { Transcript } from "@/components/reader/Transcript";
 import { Comments } from "@/components/reader/Comments";
@@ -528,7 +528,7 @@ function Reader({
 
             <TabsContent value="summary" className="max-w-[75ch] pt-6">
               {item.summary ? (
-                <Markdown>{normalizeSummary(item.summary)}</Markdown>
+                <SummaryMarkdown>{normalizeSummary(item.summary)}</SummaryMarkdown>
               ) : (
                 <p className="text-[14px] text-fg-muted">
                   No summary yet.{" "}

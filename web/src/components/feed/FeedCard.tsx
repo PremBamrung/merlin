@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { SaveStar } from "@/components/common/SaveStar";
 import { Link } from "react-router-dom";
 import { Check, ExternalLink, MessageSquare, X } from "lucide-react";
-import { Markdown } from "@/components/common/Markdown";
+import { SummaryMarkdown } from "@/components/common/SummaryMarkdown";
 import { Button } from "@/components/ui/button";
 import type { ListItem } from "@/lib/api/endpoints";
 import { formatDuration, relDate, thumbnailUrl, youtubeUrl } from "@/lib/format";
@@ -105,9 +105,9 @@ export function FeedCard({ item }: { item: ListItem }) {
             {summary && <span>{readMinutes(summary)} min read</span>}
           </div>
           {summary ? (
-            <Markdown className="max-w-[78ch] text-fg [&>:first-child]:mt-0 [&_h2]:mb-3 [&_h2]:mt-[26px] [&_h2]:font-mono [&_h2]:text-[11px] [&_h2]:font-medium [&_h2]:uppercase [&_h2]:leading-none [&_h2]:tracking-[0.08em] [&_h2]:text-fg-subtle [&_li]:mb-2.5 [&_li]:pl-1 [&_li]:text-fg-muted [&_li::marker]:font-mono [&_li::marker]:text-[12px] [&_li::marker]:text-fg-subtle [&_ol]:pl-[22px] [&_p]:text-fg [&_ul]:pl-[22px] min-[1900px]:text-[17px] min-[1900px]:leading-[29px]">
+            <SummaryMarkdown className="max-w-[78ch] text-fg [&>:first-child]:mt-0 [&_h2]:mb-3 [&_h2]:mt-[26px] [&_h2]:font-mono [&_h2]:text-[11px] [&_h2]:font-medium [&_h2]:uppercase [&_h2]:leading-none [&_h2]:tracking-[0.08em] [&_h2]:text-fg-subtle [&_li]:mb-2.5 [&_li]:pl-1 [&_li]:text-fg-muted [&_li::marker]:font-mono [&_li::marker]:text-[12px] [&_li::marker]:text-fg-subtle [&_ol]:pl-[22px] [&_p]:text-fg [&_ul]:pl-[22px] min-[1900px]:text-[17px] min-[1900px]:leading-[29px]">
               {summary}
-            </Markdown>
+            </SummaryMarkdown>
           ) : (
             <p className="text-[14px] text-fg-muted">No summary for this item.</p>
           )}

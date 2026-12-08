@@ -9,7 +9,7 @@ import { useToggleSaved } from "@/hooks/useFeed";
 import { ITEM_PARAM, type DrawerState } from "@/hooks/useItemHref";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Markdown } from "@/components/common/Markdown";
+import { SummaryMarkdown } from "@/components/common/SummaryMarkdown";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/common/ErrorState";
 import { Transcript } from "@/components/reader/Transcript";
@@ -206,7 +206,7 @@ function DrawerBody({ item }: { item: Item }) {
           </TabsList>
           <TabsContent value="summary" className="pt-5">
             {item.summary ? (
-              <Markdown className="[&>:first-child]:mt-0">{normalizeSummary(item.summary)}</Markdown>
+              <SummaryMarkdown className="[&>:first-child]:mt-0">{normalizeSummary(item.summary)}</SummaryMarkdown>
             ) : (
               <p className="text-[14px] text-fg-muted">No summary yet.</p>
             )}
