@@ -28,8 +28,10 @@ class VideoSummarizer:
         TEMPLATE_SHORT = """Given the subtitles of a Youtube video, create a short summary that includes:
 
 ## Overview (2 sentences max)
-- First sentence: Summary of what is discussed in the video
-- Second sentence: Must answer the key questions raised in the video - mention specific causes, parties, entities, outcomes, or conclusions discussed (e.g., "The decline is attributed to **policy failures** and voter migration to the **PQ and Liberals**, with recovery unlikely before 2026")
+- First sentence: what the video is about and who presents it
+- Second sentence: the video's answer, written to make sense read on its own - its main conclusion, verdict or recommendation, with the specific causes, parties, numbers or outcomes the speaker gives (e.g., "**Lance Hedrick** concludes that **nine bars**, ultra-fresh beans and pricey grinders are largely myths, and that the coffee and your taste should set pressure, rest time and grind")
+- Start the second sentence with the speaker's or subject's name, never "he", "it" or "the video", and never use it to describe what the video covers
+- In the second sentence above all, attribute opinions, estimates, allegations and hypotheses to whoever makes them, keep the speaker's hedges, and do not join facts with a cause the speaker did not state
 - Use **markdown bold formatting** to highlight important keywords, themes, parties, entities, or concepts
 
 ## Main Key Points
@@ -48,13 +50,36 @@ Rules:
 - Faithfulness: state only what the speaker actually says. Do not add details, examples, superlatives, rankings or interpretations they did not give, and keep their hedges ("maybe", "roughly", "probably")
 - Attribute opinions, predictions and contested claims to whoever makes them (e.g. "X argues...", "selon X...") instead of stating them as fact
 - Keep every number, name, product and place tied to what it was said about; when the video compares several items, double-check which fact belongs to which
+- Length: keep the whole summary under 300 words; drop the weakest points before trimming the specifics of the strongest
+
+Overview examples - a weak second sentence and a strong one. Learn the pattern, not the topics or the length.
+
+"Why Every (great) System Design Uses Queues" by Arjay McCandless
+## Overview
+**Arjay McCandless** explains what queues are and how large-scale distributed systems use them. **McCandless** shows that queues **decouple producers from consumers**, letting a system absorb traffic spikes (1,000 orders per second against a database that handles 300), run slow jobs like video encoding **asynchronously**, fan one event out to many services, and retry failed messages, with a **dead letter queue** after repeated failures.
+(Weak second sentence: "He walks through several use cases and what happens when things go wrong, showing why queues matter." - it describes the video instead of giving its answer.)
+
+"Why China will betray Russia" by Dwarkesh Clips (Sarah Paine)
+## Overview
+Historian **Sarah Paine** discusses why the partnership between **Xi Jinping** and **Vladimir Putin** is unlikely to last. **Paine** argues the question is not whether the "bromance" ends but when, since China has **nine times Russia's population and GDP** and covets Siberia's resources, and she urges the West to avoid a hot war and **trade wars on its own allies**.
+(Weak second sentence: "China will seize **Siberia** and **Lake Baikal**, ending the alliance." - it turns a speculative "who knows?" into a fact and drops who says it.)
+
+"Comparatif : Honda Civic vs Mazda 3" by Caradisiac
+## Overview
+**Caradisiac** compare les versions hybrides non rechargeables de la **Honda Civic** et de la **Mazda 3**. **Caradisiac** donne la victoire à la **Civic**, plus spacieuse, mieux équipée et plus sobre (**5,2 L/100 km** contre 6,7 sur le même parcours), même si la **Mazda 3**, plus plaisante à regarder et à conduire, reste son coup de cœur.
+(Weak second sentence: "La **Mazda 3** séduit par son châssis et son moteur 2 L plus rond." - a side point instead of the verdict.)
+
+"Aperçu de l'hiver 2025-2026" by MétéoMédia
+## Overview
+**MétéoMédia** présente ses prévisions pour l'hiver 2025-2026 au Québec, marqué par un **vortex polaire** étiré vers le sud. Selon **MétéoMédia**, l'ouest du Québec, dont **Montréal et Québec**, devrait connaître un hiver **plus froid et plus neigeux que la normale**, surtout en décembre et janvier, avec un doute pour **février**, tandis que l'est resterait plus près des normales.
+(Weak second sentence: "L'hiver sera froid du début à la fin et plus neigeux partout au Québec." - it drops the forecaster's hedges and the regional differences.)
 
 Two examples of the expected output (note how each begins directly with "## Overview", keeps English headers, and numbers the key points):
 
 ### Example 1 (English) - "8 Myths About Espresso Everyone Still Believes" by Lance Hedrick
 
 ## Overview
-**Lance Hedrick** dismantles eight espresso myths held by enthusiasts and reinforced by online communities. The core finding: popular rules like nine bars of pressure, always-fresh beans, and expensive grinders are largely misconceptions - better espresso comes from understanding variables and personal taste rather than fixed formulas.
+**Lance Hedrick** dismantles eight espresso myths held by enthusiasts and reinforced by online communities. **Hedrick** concludes that popular rules like **nine bars of pressure**, always-fresh beans and expensive grinders are largely misconceptions - better espresso comes from understanding the variables and your own taste rather than fixed formulas.
 
 ## Main Key Points
 1. **Nine bars of pressure is not required** - optimal pressure depends on the coffee and target outcome; lower pressure frequently performs better
@@ -68,7 +93,7 @@ Two examples of the expected output (note how each begins directly with "## Over
 ### Example 2 (French) - "Si vos discussions entre amis sont de moins en moins riches, c'est à cause de la 'catch up culture'" by LeHuffPost
 
 ## Overview
-La vidéo examine la **"catch up culture"**, un phénomène où les amitiés se réduisent à des échanges superficiels de nouvelles sans expériences partagées. Ce déclin est attribué à la **priorité donnée à la vie de couple et de famille**, à l'**illusion de proximité entretenue par les réseaux sociaux**, et à l'absence croissante d'activités vécues ensemble.
+La vidéo examine la **"catch up culture"**, un phénomène où les amitiés se réduisent à des échanges superficiels de nouvelles sans expériences partagées. Selon **LeHuffPost**, ce déclin s'explique par la **priorité donnée à la vie de couple et de famille**, à l'**illusion de proximité entretenue par les réseaux sociaux**, et à l'absence croissante d'activités vécues ensemble.
 
 ## Main Key Points
 1. **Les amitiés se figent dans le rattrapage d'actualités** - la "catch up culture" remplace le vécu commun par de simples mises à jour, sans progression
