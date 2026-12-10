@@ -13,7 +13,6 @@ import { useUi } from "@/store/ui";
 import { useIngestYouTube } from "@/hooks/useIngest";
 import { cn } from "@/lib/utils";
 
-const LENGTHS = ["short", "long"] as const;
 const COMMON_LANGS = ["en", "fr", "es", "de", "it", "pt", "ja", "ko", "zh", "ru"];
 
 export function AddSourceDialog() {
@@ -22,7 +21,6 @@ export function AddSourceDialog() {
   const prefill = useUi((s) => s.addPrefill);
 
   const [url, setUrl] = useState("");
-  const [length, setLength] = useState<(typeof LENGTHS)[number]>("short");
   const [langs, setLangs] = useState<string[]>(["en", "fr"]);
   const [advanced, setAdvanced] = useState(false);
   const ingest = useIngestYouTube();
@@ -34,7 +32,6 @@ export function AddSourceDialog() {
   useEffect(() => {
     if (open) {
       setUrl(prefill);
-      setLength("short");
       setLangs(["en", "fr"]);
       setAdvanced(false);
       ingest.reset();
@@ -49,7 +46,7 @@ export function AddSourceDialog() {
   const submit = () => {
     if (!url.trim() || ingest.isPending) return;
     ingest.mutate(
-      { url: url.trim(), languages: langs.length ? langs : ["en"], summary_length: length },
+      { url: url.trim(), languages: langs.length ? langs : ["en"] },
       { onSuccess: () => setOpen(false) },
     );
   };
@@ -86,26 +83,6 @@ export function AddSourceDialog() {
               }}
               placeholder="https://www.youtube.com/watch?v=…"
             />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="eyebrow">Summary length</label>
-            <div className="flex gap-2">
-              {LENGTHS.map((l) => (
-                <button
-                  key={l}
-                  onClick={() => setLength(l)}
-                  className={cn(
-                    "flex-1 rounded-md border px-3 py-1.5 text-[13px] capitalize transition-colors",
-                    length === l
-                      ? "border-ui-toggle-on-border bg-ui-toggle-on-bg text-ui-toggle-on-fg"
-                      : "border-border text-fg-muted hover:border-border-strong",
-                  )}
-                >
-                  {l}
-                </button>
-              ))}
-            </div>
           </div>
 
           <div>

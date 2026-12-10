@@ -17,7 +17,7 @@ import { toast } from "@/components/ui/toaster";
  *
  * If the video is already in the library the server returns `status: "exists"`
  * instead of queueing work — we surface a confirmation prompt (carrying the
- * chosen length/languages) so the user decides whether to redo the summary.
+ * chosen languages) so the user decides whether to redo the summary.
  * If it's already queued or ingesting, `status: "in_progress"` carries the
  * running task's id, which we track instead of a new one. */
 export function useIngestYouTube() {
@@ -38,7 +38,6 @@ export function useIngestYouTube() {
         openResummarizePrompt({
           itemId: res.item_id,
           title: res.title ?? null,
-          summary_length: body.summary_length,
           languages: body.languages ?? ["en", "fr"],
         });
         return;

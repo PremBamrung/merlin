@@ -137,7 +137,7 @@ export default function LibraryRoute() {
     const url = searchDraft.trim();
     if (!url || ingest.isPending) return;
     ingest.mutate(
-      { url, languages: ["en", "fr"], summary_length: "short" },
+      { url, languages: ["en", "fr"] },
       { onSuccess: () => setSearchDraft("") },
     );
   };

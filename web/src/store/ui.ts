@@ -14,7 +14,6 @@ export type ThinkingLevel = "minimal" | "low" | "medium" | "high";
 export type ResummarizePrompt = {
   itemId: string;
   title: string | null;
-  summary_length: string;
   languages: string[];
 };
 

@@ -141,7 +141,11 @@ def main() -> None:
     ap.add_argument(
         "--ids", default=None, help="comma-separated id prefixes (overrides langs/n)"
     )
-    ap.add_argument("--length", default="short", choices=["short", "long"])
+    ap.add_argument(
+        "--length",
+        default="short",
+        help="pick items stored with this summary length (always re-summarised short)",
+    )
     ap.add_argument("--out", default="summary_qc", help="output dir for the JSON dump")
     args = ap.parse_args()
 
@@ -162,7 +166,7 @@ def main() -> None:
     if not items:
         raise SystemExit("no matching items found")
 
-    print(f"Re-summarising {len(items)} items ({args.length}) with current prompt…\n")
+    print(f"Re-summarising {len(items)} items with current prompt…\n")
     results = []
     for it in items:
         # user_languages seeds with the video's own language then en/fr, mirroring
@@ -175,7 +179,6 @@ def main() -> None:
             channel=it["author"],
             detected_language=it["detected"],
             user_languages=user_langs,
-            summary_length=args.length,
         )
         kept = {k: it[k] for k in ("id", "title", "lang", "before")}
         results.append({**kept, "after": summary})

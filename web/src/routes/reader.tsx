@@ -11,7 +11,6 @@ import {
   Trash2,
   Eraser,
   RotateCw,
-  Check,
   Pencil,
   Play,
   Star,
@@ -32,11 +31,6 @@ import { useRefetch, useResummarize, useRetry } from "@/hooks/useIngest";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CopyButton } from "@/components/common/CopyButton";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -80,7 +74,6 @@ import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { LibraryPanel } from "@/components/library/LibraryPanel";
 
-const LENGTHS = ["short", "long"] as const;
 type ReaderTab = "summary" | "transcript" | "comments";
 
 export default function ReaderRoute() {
@@ -125,7 +118,6 @@ function Reader({
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(item.title ?? "");
   const [confirmDel, setConfirmDel] = useState(false);
-  const [lenOpen, setLenOpen] = useState(false);
   const [tab, setTab] = useState<ReaderTab>("summary");
 
   // Ask = the item chat. One flag drives both layouts: from `lg` it swaps the
@@ -222,13 +214,8 @@ function Reader({
     if (t && t !== item.title) update.mutate({ title: t });
   };
 
-  const doResummarize = (length: string) => {
-    setLenOpen(false);
-    resummarize.mutate(
-      { summary_length: length },
-      { onSuccess: ({ task_id }) => setResumTask(task_id) },
-    );
-  };
+  const doResummarize = () =>
+    resummarize.mutate({}, { onSuccess: ({ task_id }) => setResumTask(task_id) });
 
   const doRetry = () =>
     retry.mutate({}, { onSuccess: ({ task_id }) => setResumTask(task_id) });
@@ -366,26 +353,14 @@ function Reader({
               <RotateCw className="size-4" /> Retry
             </Button>
           ) : (
-            <Popover open={lenOpen} onOpenChange={setLenOpen}>
-              <PopoverTrigger asChild>
-                <Button variant="secondary" size="sm" disabled={resummarize.isPending}>
-                  <RefreshCw className="size-4" /> Re-summarize
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-48 p-1.5">
-                <p className="eyebrow px-2 py-1">Summary length</p>
-                {LENGTHS.map((l) => (
-                  <button
-                    key={l}
-                    onClick={() => doResummarize(l)}
-                    className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[13px] capitalize text-fg-muted transition-colors hover:bg-surface hover:text-fg"
-                  >
-                    {l}
-                    {item.summary_length === l && <Check className="size-3.5 text-ui-icon" />}
-                  </button>
-                ))}
-              </PopoverContent>
-            </Popover>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={doResummarize}
+              disabled={resummarize.isPending}
+            >
+              <RefreshCw className="size-4" /> Re-summarize
+            </Button>
           )}
 
           <DropdownMenu>
@@ -547,7 +522,7 @@ function Reader({
                   itemId={item.id}
                   hasViewerSection={/^##\s*What Viewers Say/im.test(item.summary ?? "")}
                   onResummarize={
-                    isFailed ? undefined : () => doResummarize(item.summary_length || "short")
+                    isFailed ? undefined : doResummarize
                   }
                   resummarizing={resummarize.isPending || !!resumTask}
                 />

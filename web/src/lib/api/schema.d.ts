@@ -1324,11 +1324,6 @@ export interface components {
             url: string;
             /** Languages */
             languages?: string[];
-            /**
-             * Summary Length
-             * @default short
-             */
-            summary_length: string;
         };
         /**
          * IngestYouTubeResponse
@@ -1594,8 +1589,6 @@ export interface components {
         };
         /** RefetchRequest */
         RefetchRequest: {
-            /** Summary Length */
-            summary_length?: string | null;
             /** Languages */
             languages?: string[] | null;
         };
@@ -1685,8 +1678,6 @@ export interface components {
         };
         /** ResummarizeRequest */
         ResummarizeRequest: {
-            /** Summary Length */
-            summary_length?: string | null;
             /** Languages */
             languages?: string[] | null;
         };
@@ -1697,8 +1688,6 @@ export interface components {
         };
         /** RetryRequest */
         RetryRequest: {
-            /** Summary Length */
-            summary_length?: string | null;
             /** Languages */
             languages?: string[] | null;
         };

@@ -363,17 +363,16 @@ def test_comments_block_and_prompt():
     assert "(50 likes [creator])" in block
     assert "x" * 500 + "…" in block and "x" * 501 not in block
 
-    for length in ("short", "long"):
-        prompt = s.templates[length].format(
-            subtitles="SUBS",
-            lang="english",
-            title="T",
-            channel="C",
-            description_block="",
-            comments_block=block,
-        )
-        assert prompt.index("SUBS") < prompt.index("Top viewer comments")
-        assert "nice {braces}" in prompt
+    prompt = s.template.format(
+        subtitles="SUBS",
+        lang="english",
+        title="T",
+        channel="C",
+        description_block="",
+        comments_block=block,
+    )
+    assert prompt.index("SUBS") < prompt.index("Top viewer comments")
+    assert "nice {braces}" in prompt
 
 
 def test_key_points_parser_stops_at_next_section():
@@ -386,7 +385,7 @@ def test_key_points_parser_stops_at_next_section():
         "## What Viewers Say\n- Viewers - pushed back [00:09:00]\n"
     )
     topics, timestamps = VideoSummarizer(model=object()).extract_topics_and_timestamps(
-        summary, "short"
+        summary
     )
     assert set(timestamps) == {"00:01:00", "00:02:00"}
 

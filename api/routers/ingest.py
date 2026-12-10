@@ -34,27 +34,27 @@ def ingest_youtube(body: IngestYouTubeRequest):
     # Server-side dedup happens inside the service: an already-ingested URL
     # returns {"status": "exists", item_id, title} instead of queueing, so the
     # client can confirm a re-summarise rather than redoing it silently.
-    return ingest.submit_youtube(body.url, body.languages, body.summary_length)
+    return ingest.submit_youtube(body.url, body.languages)
 
 
 @router.post("/items/{item_id}/resummarize", response_model=TaskIdResponse)
 def resummarize(item_id: str, body: ResummarizeRequest | None = None):
     body = body or ResummarizeRequest()
-    task_id = ingest.resummarize(item_id, body.summary_length, body.languages)
+    task_id = ingest.resummarize(item_id, body.languages)
     return {"task_id": task_id}
 
 
 @router.post("/items/{item_id}/retry", response_model=TaskIdResponse)
 def retry(item_id: str, body: RetryRequest | None = None):
     body = body or RetryRequest()
-    task_id = ingest.retry(item_id, body.languages, body.summary_length)
+    task_id = ingest.retry(item_id, body.languages)
     return {"task_id": task_id}
 
 
 @router.post("/items/{item_id}/refetch", response_model=TaskIdResponse)
 def refetch(item_id: str, body: RefetchRequest | None = None):
     body = body or RefetchRequest()
-    task_id = ingest.refetch(item_id, body.languages, body.summary_length)
+    task_id = ingest.refetch(item_id, body.languages)
     return {"task_id": task_id}
 
 

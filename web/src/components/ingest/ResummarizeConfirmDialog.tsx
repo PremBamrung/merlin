@@ -20,7 +20,7 @@ import { toast } from "@/components/ui/toaster";
  * the library. Two ways to make it fresh again: "Bring to top" keeps the
  * summary and just surfaces it (top of Newest, back in the Feed); "Redo
  * summary" re-summarises from the stored transcript (no re-download) using the
- * length/languages the user picked when submitting. X / Esc leaves it alone.
+ * languages the user picked when submitting. X / Esc leaves it alone.
  * Driven by `resummarizePrompt` in the UI store (set by `useIngestYouTube`).
  */
 export function ResummarizeConfirmDialog() {
@@ -55,10 +55,7 @@ export function ResummarizeConfirmDialog() {
   const redo = useMutation({
     mutationFn: () => {
       if (!prompt) throw new Error("No item to re-summarize");
-      return resummarize(prompt.itemId, {
-        summary_length: prompt.summary_length,
-        languages: prompt.languages,
-      });
+      return resummarize(prompt.itemId, { languages: prompt.languages });
     },
     onSuccess: ({ task_id }) => {
       addTask(task_id);

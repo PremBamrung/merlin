@@ -46,11 +46,11 @@ export function detailRows(
     rows.push(["Transcript", lang ? `${lang} · ${kind}` : kind]);
   }
   if (item.word_count) rows.push(["Words", thousands(item.word_count)]);
-  const summary = [item.summary_length, item.summary_language]
-    .filter(Boolean)
-    .map((s) => s!.charAt(0).toUpperCase() + s!.slice(1))
-    .join(" · ");
-  if (summary) rows.push(["Summary", summary]);
+  if (item.summary_language)
+    rows.push([
+      "Summary",
+      item.summary_language.charAt(0).toUpperCase() + item.summary_language.slice(1),
+    ]);
   if (item.llm_model) rows.push(["Model", item.llm_model]);
   const usage = item.ingest_usage;
   if (usage?.input_tokens != null || usage?.output_tokens != null)

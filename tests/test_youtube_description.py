@@ -45,9 +45,8 @@ def test_chat_context_omits_blank_description():
 # --- summariser prompt ------------------------------------------------------ #
 
 
-def _render(summarizer, length, description):
-    tpl = summarizer.templates[length]
-    return tpl.format(
+def _render(summarizer, description):
+    return summarizer.template.format(
         subtitles="subs",
         lang="english",
         title="T",
@@ -57,19 +56,17 @@ def _render(summarizer, length, description):
     )
 
 
-def test_prompt_includes_description_block_both_lengths():
+def test_prompt_includes_description_block():
     s = VideoSummarizer(model=object())  # llm never touched by .format()
-    for length in ("short", "long"):
-        rendered = _render(s, length, "Sponsored by Acme. See chapters below.")
-        assert "Video description" in rendered
-        assert "Sponsored by Acme." in rendered
+    rendered = _render(s, "Sponsored by Acme. See chapters below.")
+    assert "Video description" in rendered
+    assert "Sponsored by Acme." in rendered
 
 
 def test_prompt_omits_block_when_description_blank():
     s = VideoSummarizer(model=object())
-    for length in ("short", "long"):
-        rendered = _render(s, length, "   ")
-        assert "Video description" not in rendered
+    rendered = _render(s, "   ")
+    assert "Video description" not in rendered
 
 
 def test_description_block_is_truncated():

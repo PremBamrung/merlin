@@ -11,8 +11,8 @@ from __future__ import annotations
 def test_ingest_youtube_returns_task_id(client, monkeypatch):
     captured = {}
 
-    def fake_submit(url, languages, summary_length="short"):
-        captured.update(url=url, languages=languages, summary_length=summary_length)
+    def fake_submit(url, languages):
+        captured.update(url=url, languages=languages)
         return {"status": "started", "task_id": "task-123"}
 
     monkeypatch.setattr("merlin.services.ingest.submit_youtube", fake_submit)
@@ -22,6 +22,7 @@ def test_ingest_youtube_returns_task_id(client, monkeypatch):
         json={
             "url": "https://youtu.be/abc",
             "languages": ["en", "fr"],
+            # Retired field: older clients may still send it; it's ignored.
             "summary_length": "long",
         },
     )
@@ -35,7 +36,6 @@ def test_ingest_youtube_returns_task_id(client, monkeypatch):
     assert captured == {
         "url": "https://youtu.be/abc",
         "languages": ["en", "fr"],
-        "summary_length": "long",
     }
 
 
@@ -44,7 +44,7 @@ def test_ingest_youtube_already_ingested_asks_to_confirm(client, monkeypatch):
     # it exists so the client can confirm first.
     monkeypatch.setattr(
         "merlin.services.ingest.submit_youtube",
-        lambda url, languages, summary_length="short": {
+        lambda url, languages: {
             "status": "exists",
             "item_id": "item-42",
             "title": "Already Here",
@@ -64,14 +64,12 @@ def test_ingest_youtube_defaults_languages(client, monkeypatch):
     seen = {}
     monkeypatch.setattr(
         "merlin.services.ingest.submit_youtube",
-        lambda url, languages, summary_length="short": seen.update(
-            languages=languages, summary_length=summary_length
-        )
+        lambda url, languages: seen.update(languages=languages)
         or {"status": "started", "task_id": "t1"},
     )
     resp = client.post("/api/ingest/youtube", json={"url": "https://youtu.be/x"})
     assert resp.status_code == 200
-    assert seen == {"languages": ["en", "fr"], "summary_length": "short"}
+    assert seen == {"languages": ["en", "fr"]}
 
 
 def test_ingest_youtube_bad_input_is_400(client, monkeypatch):
@@ -96,16 +94,16 @@ def test_resummarize_returns_task_id(client, monkeypatch):
     captured = {}
     monkeypatch.setattr(
         "merlin.services.ingest.resummarize",
-        lambda item_id, summary_length=None, languages=None: captured.update(
-            item_id=item_id, summary_length=summary_length, languages=languages
+        lambda item_id, languages=None: captured.update(
+            item_id=item_id, languages=languages
         )
         or "rs-1",
     )
-    resp = client.post("/api/items/item-9/resummarize", json={"summary_length": "long"})
+    resp = client.post("/api/items/item-9/resummarize", json={"languages": ["fr"]})
     assert resp.status_code == 200
     assert resp.json() == {"task_id": "rs-1"}
     assert captured["item_id"] == "item-9"
-    assert captured["summary_length"] == "long"
+    assert captured["languages"] == ["fr"]
 
 
 def test_resummarize_no_body(client, monkeypatch):
@@ -121,7 +119,7 @@ def test_resummarize_no_body(client, monkeypatch):
 def test_retry_returns_task_id(client, monkeypatch):
     monkeypatch.setattr(
         "merlin.services.ingest.retry",
-        lambda item_id, languages=None, summary_length=None: "retry-1",
+        lambda item_id, languages=None: "retry-1",
     )
     resp = client.post("/api/items/item-7/retry")
     assert resp.status_code == 200
@@ -233,7 +231,7 @@ def test_dedup_matches_the_video_not_the_url_spelling(queue_only):
 
     first = ingest.submit_youtube("https://youtu.be/hWhOw1oDca8", ["en"])
     again = ingest.submit_youtube(
-        "https://www.youtube.com/watch?v=hWhOw1oDca8&t=30s", ["fr"], "long"
+        "https://www.youtube.com/watch?v=hWhOw1oDca8&t=30s", ["fr"]
     )
     other = ingest.submit_youtube("https://youtu.be/9YiBEXoP_p4", ["en"])
 

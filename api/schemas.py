@@ -25,21 +25,17 @@ from pydantic import BaseModel, Field
 class IngestYouTubeRequest(BaseModel):
     url: str
     languages: list[str] = Field(default_factory=lambda: ["en", "fr"])
-    summary_length: str = "short"
 
 
 class ResummarizeRequest(BaseModel):
-    summary_length: str | None = None
     languages: list[str] | None = None
 
 
 class RetryRequest(BaseModel):
-    summary_length: str | None = None
     languages: list[str] | None = None
 
 
 class RefetchRequest(BaseModel):
-    summary_length: str | None = None
     languages: list[str] | None = None
 
 

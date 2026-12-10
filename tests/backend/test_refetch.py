@@ -65,7 +65,7 @@ def test_refetch_endpoint_returns_task_id(client, monkeypatch):
     captured = {}
     monkeypatch.setattr(
         "merlin.services.ingest.refetch",
-        lambda item_id, languages=None, summary_length=None: captured.update(
+        lambda item_id, languages=None: captured.update(
             item_id=item_id, languages=languages
         )
         or "rf-1",

@@ -133,12 +133,6 @@ class YouTubePlugin(KnowledgeSourcePlugin):
                 "title": "Preferred languages",
                 "default": ["en", "fr"],
             },
-            "summary_length": {
-                "type": "string",
-                "enum": ["short", "long"],
-                "title": "Summary length",
-                "default": "short",
-            },
         },
         "required": ["url"],
     }
@@ -165,15 +159,11 @@ class YouTubePlugin(KnowledgeSourcePlugin):
         errors = []
         if not self.can_handle(raw_input):
             errors.append("Not a valid YouTube URL")
-        length = options.get("summary_length", "short")
-        if length not in ("short", "long"):
-            errors.append("summary_length must be one of: short, long")
         return errors
 
     def ingest(self, request: IngestRequest) -> IngestResult:
         url = request.raw_input
         user_languages: list[str] = request.options.get("languages", ["en", "fr"])
-        summary_length: str = request.options.get("summary_length", "short")
 
         request.report(5, "Extracting video ID…")
         video_id = self._video_extractor.extract_video_id(url)
@@ -261,7 +251,6 @@ class YouTubePlugin(KnowledgeSourcePlugin):
             title=video_info["title"],
             channel=video_info["channel"],
             lang=summary_lang,
-            summary_length=summary_length,
             description=video_info.get("description", ""),
             comments=comments,
         )
@@ -297,7 +286,6 @@ class YouTubePlugin(KnowledgeSourcePlugin):
             published_at=published_at,
             raw_content=raw_text,
             summary=summary,
-            summary_length=summary_length,
             tags=[],
             sections=sections,
             word_count=len(raw_text.split()),
@@ -338,14 +326,13 @@ class YouTubePlugin(KnowledgeSourcePlugin):
         channel: str | None,
         detected_language: str,
         user_languages: list[str],
-        summary_length: str,
         description: str | None = None,
         comments: list[dict] | None = None,
     ) -> tuple[str, dict, dict]:
         """Re-summarise an already-ingested video from its stored transcript.
 
         No subtitle/audio re-download — the transcript is already persisted, so
-        this only re-runs the summariser (e.g. to change the summary length or
+        this only re-runs the summariser (e.g. to pick up a new prompt or
         language). `description` is the (possibly self-healed) video description
         the caller wants to ground the summary with; `comments` the stored top
         comments (adds the "What Viewers Say" section). Returns
@@ -359,7 +346,6 @@ class YouTubePlugin(KnowledgeSourcePlugin):
             title=title,
             channel=channel or "",
             lang=summary_lang,
-            summary_length=summary_length,
             description=description,
             comments=comments,
         )

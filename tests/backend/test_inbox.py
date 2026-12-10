@@ -88,11 +88,11 @@ def test_clear_failed(client, make_task):
 def test_retry_failed_reenqueues_and_clears(client, make_item, make_task, monkeypatch):
     monkeypatch.setattr(
         "merlin.services.ingest.retry",
-        lambda item_id, languages=None, summary_length=None: "rt-item",
+        lambda item_id, languages=None: "rt-item",
     )
     monkeypatch.setattr(
         "merlin.services.ingest.submit_youtube",
-        lambda url, languages, summary_length="short", force=False: {
+        lambda url, languages, force=False: {
             "status": "started",
             "task_id": "rt-url",
         },

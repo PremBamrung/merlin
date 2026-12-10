@@ -50,7 +50,7 @@ export const Composer = forwardRef<
     if (!canSend) return;
     if (isUrl) {
       ingest.mutate(
-        { url: value.trim(), languages: ["en", "fr"], summary_length: "short" },
+        { url: value.trim(), languages: ["en", "fr"] },
         { onSuccess: () => onChange("") },
       );
       return;

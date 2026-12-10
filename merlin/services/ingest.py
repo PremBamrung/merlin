@@ -29,20 +29,15 @@ from merlin.knowledge_sources.plugins.youtube.extractors import VideoExtractor
 from merlin.knowledge_sources.registry import registry
 from merlin.services.comments import comment_dict
 
-# Supported summary lengths. "medium" was retired; legacy items may still have
-# it stored, so normalise any unsupported value back to "short".
-_SUMMARY_LENGTHS = ("short", "long")
+# Summaries come in one length. "medium" and "long" were retired; legacy
+# items may still have them stored until they're re-summarised.
+_SUMMARY_LENGTH = "short"
 
 # Serialises submit_youtube's "is this video already queued?" check with the
 # task insert that follows it, so two near-simultaneous submits of one URL
 # can't both pass the check. The queue is in-process (one server process), so a
 # thread lock is the whole story.
 _submit_lock = threading.Lock()
-
-
-def _normalize_summary_length(length: str | None) -> str:
-    """Coerce a (possibly legacy/None) summary length to a supported value."""
-    return length if length in _SUMMARY_LENGTHS else "short"
 
 
 def _missing_youtube_fields(meta) -> list[str]:
@@ -204,7 +199,6 @@ def _index_for_search(item_id: str) -> None:
 def submit_youtube(
     url: str,
     languages: list[str],
-    summary_length: str = "short",
     force: bool = False,
 ) -> dict:
     """Validate and enqueue a YouTube ingest.
@@ -230,10 +224,7 @@ def submit_youtube(
     if not plugin:
         raise ValueError("YouTube plugin not registered")
 
-    options = {
-        "languages": languages or ["en", "fr"],
-        "summary_length": summary_length,
-    }
+    options = {"languages": languages or ["en", "fr"]}
     errors = plugin.validate_input(url, options)
     if errors:
         raise ValueError("; ".join(errors))
@@ -268,7 +259,7 @@ def submit_youtube(
                     }
                 return {
                     "status": "started",
-                    "task_id": resummarize(existing_id, summary_length, languages),
+                    "task_id": resummarize(existing_id, languages),
                 }
 
         task_id = task_queue.submit_ingest(
@@ -297,7 +288,6 @@ def _inflight_youtube_task(session, video_id: str) -> str | None:
 
 def resummarize(
     item_id: str,
-    summary_length: str | None = None,
     languages: list[str] | None = None,
 ) -> str:
     """Re-summarise an existing item from its stored transcript (no network).
@@ -327,7 +317,6 @@ def resummarize(
                 for c in YouTubeCommentRepository.list_for_item(session, item_id)
             ]
             missing = _missing_youtube_fields(meta)
-            length = _normalize_summary_length(summary_length or item.summary_length)
             # Title is known up front here — surface it on the task row right away.
             BackgroundTaskRepository.set_title(session, task_id, title)
             session.commit()
@@ -380,7 +369,6 @@ def resummarize(
             channel=channel,
             detected_language=detected,
             user_languages=langs,
-            summary_length=length,
             description=description,
             comments=comments,
         )
@@ -393,7 +381,7 @@ def resummarize(
             if not item:
                 raise ValueError("Item not found")
             item.summary = summary
-            item.summary_length = length
+            item.summary_length = _SUMMARY_LENGTH
             item.sections = json.dumps(sections)
             item.llm_model = summ_usage.get("model") or tunables.get("ingest_model")
             item.status = "completed"
@@ -439,20 +427,19 @@ def resummarize(
     return task_queue.submit_callable(
         work,
         task_type="resummarize_youtube",
-        input_data={"item_id": item_id, "summary_length": summary_length},
+        input_data={"item_id": item_id},
     )
 
 
 def retry(
     item_id: str,
     languages: list[str] | None = None,
-    summary_length: str | None = None,
 ) -> str:
     """Re-ingest an existing item by reconstructing its URL from the video id.
 
     Unlike the old API (which hardcoded ["en", "fr"]), the caller may pass the
-    desired languages and/or a new summary length; languages default to the
-    item's detected language then English, and length to the item's current.
+    desired languages; they default to the item's detected language then
+    English.
 
     When the transcript is already stored this re-summarises in place; only if
     it's missing do we fall back to a full re-ingest from YouTube.
@@ -465,27 +452,23 @@ def retry(
         meta = item.youtube_metadata
         video_id = meta.video_id if meta else None
         detected = (meta.detected_language or "").split("-")[0] if meta else None
-        summary_length = _normalize_summary_length(
-            summary_length or item.summary_length
-        )
 
     langs = languages or [lang for lang in (detected, "en") if lang]
 
     if has_transcript:
-        return resummarize(item_id, summary_length, langs)
+        return resummarize(item_id, langs)
 
     if not video_id:
         raise ValueError("No YouTube metadata found")
     url = f"https://www.youtube.com/watch?v={video_id}"
     # A retry always proceeds — force past the already-ingested confirmation
     # gate. (No transcript here anyway, so this hits the fresh-ingest path.)
-    return submit_youtube(url, langs, summary_length, force=True)["task_id"]
+    return submit_youtube(url, langs, force=True)["task_id"]
 
 
 def refetch(
     item_id: str,
     languages: list[str] | None = None,
-    summary_length: str | None = None,
 ) -> str:
     """Re-ingest an item from YouTube: fresh transcript, then a fresh summary.
 
@@ -501,9 +484,6 @@ def refetch(
             raise ValueError("Item not found")
         meta = item.youtube_metadata
         video_id = meta.video_id if meta else item.source_id
-        summary_length = _normalize_summary_length(
-            summary_length or item.summary_length
-        )
 
     plugin = registry.get("youtube")
     if not plugin:
@@ -513,10 +493,7 @@ def refetch(
     return task_queue.submit_ingest(
         plugin=plugin,
         raw_input=f"https://www.youtube.com/watch?v={video_id}",
-        options={
-            "languages": languages or ["en", "fr"],
-            "summary_length": summary_length,
-        },
+        options={"languages": languages or ["en", "fr"]},
         on_complete=persist_result,
     )
 
