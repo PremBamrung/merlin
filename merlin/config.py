@@ -211,6 +211,14 @@ class Settings(BaseSettings):
     # block on that call (a transcript-endpoint 429 no longer drops comments).
     youtube_comments_cooldown: float = 1800.0  # 30 minutes
     youtube_comments_cooldown_max: float = 7200.0  # 2 hour escalation cap
+    # Background heal: recent YouTube items that missed their comments at
+    # ingest get them fetched later, then a (quiet) re-summarise adds the
+    # "What Viewers Say" section. At most _max_per_run items per pass (each is
+    # one full summary LLM call), one pass every _interval seconds. Items that
+    # predate comments are never touched.
+    comments_heal_enabled: bool = True
+    comments_heal_max_per_run: int = 10
+    comments_heal_interval: float = 1800.0
 
 
 settings = Settings()

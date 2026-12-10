@@ -80,6 +80,11 @@ def _cooldown_skip_message() -> str:
     )
 
 
+def comments_cooling_down() -> bool:
+    """True while watch-page fetches are paused after an IP block."""
+    return _comments_rate_limiter.in_cooldown()
+
+
 def _normalize(raw: dict) -> dict | None:
     text = (raw.get("text") or "").strip()
     if not text:

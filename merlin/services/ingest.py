@@ -289,14 +289,17 @@ def _inflight_youtube_task(session, video_id: str) -> str | None:
 def resummarize(
     item_id: str,
     languages: list[str] | None = None,
+    *,
+    quiet: bool = False,
 ) -> str:
     """Re-summarise an existing item from its stored transcript (no network).
 
     Reuses the saved `raw_content` + YouTube metadata and only re-runs the
     summariser, then bumps `surfaced_at` and marks it unread so the refreshed
     item comes back at the top of "Newest" and in the Feed (`ingested_at`, the
-    real added-on date, is left alone). Returns a task_id to poll, like
-    `submit_youtube`.
+    real added-on date, is left alone). `quiet=True` (the background comments
+    heal) skips that bump: the item keeps its place and read state. Returns a
+    task_id to poll, like `submit_youtube`.
     """
 
     def work(task_id: str, report) -> None:
@@ -388,8 +391,9 @@ def resummarize(
             item.llm_model = summ_usage.get("model") or tunables.get("ingest_model")
             item.status = "completed"
             item.error_message = None
-            item.surfaced_at = datetime.now(UTC)  # bump to top of "Newest"
-            item.read_at = None  # …and back into the Feed
+            if not quiet:
+                item.surfaced_at = datetime.now(UTC)  # bump to top of "Newest"
+                item.read_at = None  # …and back into the Feed
             if item.youtube_metadata is not None:
                 item.youtube_metadata.timestamps = json.dumps(timestamps)
                 item.youtube_metadata.summary_language = summary_lang

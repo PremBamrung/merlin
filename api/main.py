@@ -80,6 +80,42 @@ def _start_embedding_self_heal() -> None:
     threading.Thread(target=_run, name="embedding-self-heal", daemon=True).start()
 
 
+_comments_heal_started = False
+
+
+def _start_comments_heal() -> None:
+    """Periodically fetch comments for recent items that missed them at ingest
+    (then quietly re-summarise them) — `services.comments.heal_missing_comments`.
+
+    One daemon thread per process: first pass a couple of minutes after boot,
+    then every COMMENTS_HEAL_INTERVAL seconds. Off when COMMENTS_HEAL_ENABLED is
+    false or comment fetching is off (YOUTUBE_COMMENTS_LIMIT=0, as in tests).
+    """
+    global _comments_heal_started
+    if (
+        _comments_heal_started
+        or not settings.comments_heal_enabled
+        or settings.youtube_comments_limit <= 0
+    ):
+        return
+    _comments_heal_started = True
+
+    def _run() -> None:
+        import time
+
+        from merlin.services.comments import heal_missing_comments
+
+        time.sleep(120)  # let boot + any re-attached ingests settle first
+        while True:
+            try:
+                heal_missing_comments()
+            except Exception:  # never let the heal crash anything
+                logger.warning("Comments heal failed", exc_info=True)
+            time.sleep(max(settings.comments_heal_interval, 60))
+
+    threading.Thread(target=_run, name="comments-heal", daemon=True).start()
+
+
 def _settle_interrupted_tasks() -> None:
     """Fail the tasks a previous process died holding (the queue is in-memory).
 
@@ -116,6 +152,10 @@ def create_app() -> FastAPI:
     # provider; never blocks boot). New items embed at ingest; this heals the
     # existing backlog and any ingest-time embedding failures.
     _start_embedding_self_heal()
+
+    # Recent items that missed their comments get them later (watch-page
+    # cooldown, a failed fetch), plus a quiet re-summarise for the viewers part.
+    _start_comments_heal()
 
     app.add_middleware(
         CORSMiddleware,

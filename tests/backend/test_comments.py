@@ -681,3 +681,124 @@ def test_ingest_falls_back_to_pytube_without_comments(monkeypatch):
     result, seen = _ingest_with(monkeypatch, blocked)
     assert seen["pytube"] and result.title == "PT"
     assert result.comments is None  # "not fetched" → the heal picks it up
+
+
+# --------------------------------------------------------------------------- #
+# Quiet re-summarise + background heal
+# --------------------------------------------------------------------------- #
+
+
+def _set_meta(item_id: str, **fields) -> None:
+    from merlin.db.engine import SessionFactory
+    from merlin.db.models import KnowledgeItem, YouTubeMetadata
+
+    with SessionFactory() as session:
+        meta = session.get(YouTubeMetadata, item_id)
+        item = session.get(KnowledgeItem, item_id)
+        for k, v in fields.items():
+            setattr(item if hasattr(KnowledgeItem, k) else meta, k, v)
+        session.commit()
+
+
+def test_quiet_resummarize_keeps_place_and_read_state(client, make_item, monkeypatch):
+    from merlin.db.engine import SessionFactory
+    from merlin.db.models import KnowledgeItem
+    from merlin.knowledge_sources.registry import registry
+    from merlin.services import ingest
+
+    then = datetime(2026, 1, 1)
+    item_id = make_item(ingested_at=then, read_at=then)
+    _set_meta(item_id, comment_count=4321)
+    captured: dict = {}
+
+    def fake_resummarize(**kw):
+        captured.update(kw)
+        return ("## Overview\nnew", {}, {})
+
+    monkeypatch.setattr(registry.get("youtube"), "resummarize", fake_resummarize)
+    task_id = ingest.resummarize(item_id, quiet=True)
+    assert _wait_for_task(task_id)["status"] == "completed"
+    assert captured["comment_count"] == 4321
+    with SessionFactory() as session:
+        item = session.get(KnowledgeItem, item_id)
+        assert item.summary == "## Overview\nnew"
+        assert item.surfaced_at == then and item.read_at == then
+
+
+def test_heal_candidates_skip_items_that_predate_comments(make_item):
+    from merlin.services import comments as svc
+
+    assert svc.heal_candidates() == []  # nothing ever fetched → no cutoff
+
+    old = make_item(ingested_at=datetime(2025, 1, 1))
+    first = make_item(ingested_at=datetime(2026, 6, 1))
+    _set_meta(first, comments_fetched_at=datetime(2026, 6, 1))
+    missed = make_item(ingested_at=datetime(2026, 7, 1), source_id="vidMISSED01")
+    make_item(ingested_at=datetime(2026, 7, 2), status="failed")
+
+    assert svc.heal_candidates() == [{"item_id": missed, "video_id": "vidMISSED01"}]
+    assert old not in [c["item_id"] for c in svc.heal_candidates()]
+
+
+def test_heal_pass(make_item, comments_on, monkeypatch):
+    """Comments found → stored + quiet re-summarise in the stored summary
+    language; none → stamped only; failures counted, given up after 3."""
+    from merlin.knowledge_sources.plugins.youtube.comments import CommentsUnavailable
+    from merlin.services import comments as svc, ingest
+
+    first = make_item(ingested_at=datetime(2026, 6, 1))
+    _set_meta(first, comments_fetched_at=datetime(2026, 6, 1))
+    has = make_item(ingested_at=datetime(2026, 7, 3), source_id="vidHAS00001")
+    _set_meta(has, summary_language="french")
+    none = make_item(ingested_at=datetime(2026, 7, 2), source_id="vidNONE0001")
+    bad = make_item(ingested_at=datetime(2026, 7, 1), source_id="vidBAD00001")
+
+    def fetch(video_id, comments_limit=None):
+        if video_id == "vidBAD00001":
+            raise CommentsUnavailable("video unavailable")
+        found = [_comment("loved it", 9)] if video_id == "vidHAS00001" else []
+        return {"info": {"comment_count": 50}, "comments": found}
+
+    resummarized = []
+    monkeypatch.setattr(svc, "fetch_watch_page", fetch)
+    monkeypatch.setattr(svc, "comments_cooling_down", lambda: False)
+    monkeypatch.setattr(
+        ingest,
+        "resummarize",
+        lambda item_id, languages=None, quiet=False: resummarized.append(
+            (item_id, languages, quiet)
+        ),
+    )
+
+    out = svc.heal_missing_comments()
+    assert out == {"checked": 3, "fetched": 2, "resummarized": 1, "failed": 1,
+                   "cooling_down": False}  # fmt: skip
+    assert resummarized == [(has, ["fr"], True)]
+    assert [c["text"] for c in svc.list_comments(has)["comments"]] == ["loved it"]
+    assert _meta(has).comment_count == 50
+    assert svc.list_comments(none)["fetched_at"] is not None  # stamped, no redo
+    assert svc.heal_candidates() == [{"item_id": bad, "video_id": "vidBAD00001"}]
+
+    svc.heal_missing_comments()
+    svc.heal_missing_comments()
+    assert svc.heal_missing_comments()["checked"] == 0  # gave up after 3
+
+
+def test_heal_stops_while_cooling_down(make_item, comments_on, monkeypatch):
+    from merlin.services import comments as svc
+
+    first = make_item(ingested_at=datetime(2026, 6, 1))
+    _set_meta(first, comments_fetched_at=datetime(2026, 6, 1))
+    make_item(ingested_at=datetime(2026, 7, 1))
+    monkeypatch.setattr(svc, "comments_cooling_down", lambda: True)
+    monkeypatch.setattr(
+        svc, "fetch_watch_page", lambda *a, **k: pytest.fail("must not fetch")
+    )
+    out = svc.heal_missing_comments()
+    assert out["cooling_down"] is True and out["checked"] == 0
+
+
+def test_heal_off_when_comments_off(make_item):
+    from merlin.services import comments as svc
+
+    assert svc.heal_missing_comments()["checked"] == 0  # conftest: limit 0
