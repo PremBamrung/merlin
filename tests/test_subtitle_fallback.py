@@ -8,7 +8,9 @@ SubtitlesUnavailable.
 import pytest
 
 from merlin.knowledge_sources.base import IngestRequest
+from merlin.knowledge_sources.plugins.youtube import plugin as plugin_mod
 from merlin.knowledge_sources.plugins.youtube.audio_transcriber import AudioTranscriber
+from merlin.knowledge_sources.plugins.youtube.comments import CommentsUnavailable
 from merlin.knowledge_sources.plugins.youtube.extractors import SubtitlesUnavailable
 from merlin.knowledge_sources.plugins.youtube.plugin import YouTubePlugin
 
@@ -29,6 +31,12 @@ def _plugin(monkeypatch, unavailable, transcribe):
         monkeypatch.setattr(settings, "youtube_comments_limit", 0)
     plugin = YouTubePlugin()
     plugin._summarizer = _StubSummarizer()
+
+    # No yt-dlp watch-page call: fall back to the stubbed pytube metadata.
+    def no_watch_page(video_id):
+        raise CommentsUnavailable("stubbed")
+
+    monkeypatch.setattr(plugin_mod, "fetch_watch_page", no_watch_page)
     monkeypatch.setattr(
         plugin._video_extractor,
         "extract_video_info",

@@ -204,10 +204,13 @@ class Settings(BaseSettings):
     # re-sorted by likes). Fetched best-effort at ingest; they ground a "What
     # Viewers Say" summary section, the Reader's Comments tab and chat. 0 = off.
     youtube_comments_limit: int = 20
-    # Minimum seconds between comment fetches across all ingest workers (a
-    # fetch is several watch-page calls), so a batch of ingests never bursts.
-    # Separate from the subtitle interval; the IP-block cooldown is shared.
+    # Minimum seconds between watch-page fetches (metadata + comments, one
+    # yt-dlp call) across all ingest workers, so a batch never bursts.
     youtube_comments_min_interval: float = 5.0
+    # IP-block cooldown for watch-page fetches — its OWN, tripped only by a
+    # block on that call (a transcript-endpoint 429 no longer drops comments).
+    youtube_comments_cooldown: float = 1800.0  # 30 minutes
+    youtube_comments_cooldown_max: float = 7200.0  # 2 hour escalation cap
 
 
 settings = Settings()

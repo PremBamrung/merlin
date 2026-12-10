@@ -247,8 +247,11 @@ class VideoExtractor:
             minutes, seconds = divmod(remainder, 60)
             formatted_duration = f"{int(hours):02}:{int(minutes):02}:{int(seconds):02}"
 
-            # Get channel info
-            channel_info = ChannelExtractor.extract_channel_info(yt.channel_url)
+            # No channel stats here: ingest's primary metadata source is the
+            # yt-dlp watch page (comments.fetch_watch_page); this pytube path is
+            # only its fallback + the description self-heal. The old
+            # ChannelExtractor call paged through the channel's entire upload
+            # list just to count videos — many YouTube requests per ingest.
 
             # Video description. The InnerTube player response is the reliable
             # source (videoDetails.shortDescription); yt.description scrapes the
@@ -265,8 +268,8 @@ class VideoExtractor:
                 "date": yt.publish_date.strftime("%d/%m/%Y"),
                 "views": f"{yt.views:,}",
                 "duration": formatted_duration,
-                "subscribers": channel_info.get("subscribers", "N/A"),
-                "videos": channel_info.get("videos", "N/A"),
+                "subscribers": "N/A",
+                "videos": None,
                 "description": description,
             }
 

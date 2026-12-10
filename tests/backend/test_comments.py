@@ -26,6 +26,24 @@ RAW = [
 ]  # fmt: skip
 
 
+def _page(comments=None, **info) -> dict:
+    """A yt-dlp `process=False` result: metadata + the deferred comment pages
+    (whose own comment_count — the fetched count — must not win)."""
+    raw = {"title": "T", "channel": "C", "comment_count": 1234, **info}
+    if isinstance(comments, Exception):
+
+        def post():
+            raise comments
+
+        raw["__post_extractor"] = post
+    elif comments is not None:
+        raw["__post_extractor"] = lambda: {
+            "comments": comments,
+            "comment_count": len(comments),
+        }
+    return raw
+
+
 def _fake_ytdl(info: dict | Exception, seen: dict | None = None):
     class FakeYDL:
         def __init__(self, opts):
@@ -38,10 +56,12 @@ def _fake_ytdl(info: dict | Exception, seen: dict | None = None):
         def __exit__(self, *exc):
             return False
 
-        def extract_info(self, url, download=False):
+        def extract_info(self, url, download=False, process=True):
+            if seen is not None:
+                seen["process"] = process
             if isinstance(info, Exception):
                 raise info
-            return info
+            return dict(info)
 
     return FakeYDL
 
@@ -57,7 +77,9 @@ def comments_on(monkeypatch):
 def no_cooldown(monkeypatch):
     from merlin.knowledge_sources.plugins.youtube import comments as mod
 
-    monkeypatch.setattr(mod._subtitle_rate_limiter, "in_cooldown", lambda: False)
+    monkeypatch.setattr(mod._comments_rate_limiter, "in_cooldown", lambda: False)
+    monkeypatch.setattr(mod._comments_rate_limiter, "wait", lambda: None)
+    monkeypatch.setattr(mod._comments_rate_limiter, "clear_cooldown", lambda: None)
 
 
 def _store(item_id: str, comments: list[dict]) -> None:
@@ -75,7 +97,7 @@ def _comment(text: str, likes: int = 1, **kw) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# Fetcher
+# Fetcher (one yt-dlp watch-page call)
 # --------------------------------------------------------------------------- #
 
 
@@ -85,7 +107,7 @@ def test_fetch_sorts_pinned_then_likes_and_drops_replies(
     from merlin.knowledge_sources.plugins.youtube import comments as mod
 
     seen: dict = {}
-    monkeypatch.setattr(mod.yt_dlp, "YoutubeDL", _fake_ytdl({"comments": RAW}, seen))
+    monkeypatch.setattr(mod.yt_dlp, "YoutubeDL", _fake_ytdl(_page(RAW), seen))
     out = mod.fetch_top_comments("vid12345678")
 
     assert [c["comment_id"] for c in out] == ["c", "b", "a"]  # no reply, no blank
@@ -95,22 +117,95 @@ def test_fetch_sorts_pinned_then_likes_and_drops_replies(
     assert yt["comment_sort"] == ["top"]
     assert yt["max_comments"] == ["20", "20", "0"]  # top-level only
     assert seen["opts"]["skip_download"] and seen["opts"]["getcomments"]
+    assert seen["process"] is False  # no format selection; comments deferred
 
 
-def test_fetch_is_spaced_by_its_own_limiter(no_cooldown, monkeypatch):
-    """Every fetch takes a comments-limiter slot (not the subtitle one) and asks
-    yt-dlp to pause between the calls inside the fetch."""
+def test_watch_page_maps_metadata_and_keeps_total_comment_count(
+    comments_on, no_cooldown, monkeypatch
+):
     from merlin.knowledge_sources.plugins.youtube import comments as mod
+
+    raw = _page(
+        RAW,
+        title="Espresso myths",
+        channel="Lance",
+        upload_date="20260214",
+        view_count=1234567,
+        duration=3725,
+        channel_follower_count=803000,
+        description="desc",
+        comment_count=4321,
+    )
+    monkeypatch.setattr(mod.yt_dlp, "YoutubeDL", _fake_ytdl(raw))
+    page = mod.fetch_watch_page("v")
+    assert page["info"] == {
+        "title": "Espresso myths",
+        "channel": "Lance",
+        "date": "14/02/2026",
+        "views": "1,234,567",
+        "duration": "01:02:05",
+        "subscribers": "803,000",
+        "videos": None,
+        "description": "desc",
+        "comment_count": 4321,  # the page's total, not the 3 fetched
+    }
+    assert len(page["comments"]) == 3
+
+
+def test_watch_page_without_comments_when_off(no_cooldown, monkeypatch):
+    from merlin.knowledge_sources.plugins.youtube import comments as mod
+
+    seen: dict = {}
+    monkeypatch.setattr(mod.yt_dlp, "YoutubeDL", _fake_ytdl(_page(), seen))
+    page = mod.fetch_watch_page("v")  # conftest: YOUTUBE_COMMENTS_LIMIT=0
+    assert page["comments"] is None and page["info"]["title"] == "T"
+    assert seen["opts"]["getcomments"] is False
+
+
+def test_comment_pages_failing_keeps_metadata(comments_on, no_cooldown, monkeypatch):
+    """Metadata came back, the comment pages didn't: info kept, comments None
+    ("not fetched"), and a block there trips the watch-page cooldown."""
+    from merlin.knowledge_sources.plugins.youtube import comments as mod
+
+    tripped = []
+    monkeypatch.setattr(
+        mod._comments_rate_limiter, "trip_cooldown", lambda: tripped.append(1) or 60
+    )
+    page_429 = _page(Exception("HTTP Error 429: Too Many Requests"))
+    monkeypatch.setattr(mod.yt_dlp, "YoutubeDL", _fake_ytdl(page_429))
+    page = mod.fetch_watch_page("v")
+    assert page["info"]["title"] == "T" and page["comments"] is None
+    assert tripped == [1]
+    with pytest.raises(mod.CommentsUnavailable):
+        mod.fetch_top_comments("v")
+
+
+def test_subtitle_cooldown_does_not_block_comments(
+    comments_on, no_cooldown, monkeypatch
+):
+    """The bug this fixes: a transcript-endpoint block used to skip comments
+    for every ingest for 30 min–2 h."""
+    from merlin.knowledge_sources.plugins.youtube import comments as mod, extractors
+
+    monkeypatch.setattr(extractors._subtitle_rate_limiter, "in_cooldown", lambda: True)
+    monkeypatch.setattr(mod.yt_dlp, "YoutubeDL", _fake_ytdl(_page(RAW)))
+    assert len(mod.fetch_top_comments("v")) == 3
+
+
+def test_fetch_is_spaced_by_its_own_limiter(comments_on, no_cooldown, monkeypatch):
+    """Every fetch takes a watch-page limiter slot (not the subtitle one) and
+    asks yt-dlp to pause between the calls inside the fetch."""
+    from merlin.knowledge_sources.plugins.youtube import comments as mod, extractors
 
     waits = []
     monkeypatch.setattr(mod._comments_rate_limiter, "wait", lambda: waits.append(1))
     monkeypatch.setattr(
-        mod._subtitle_rate_limiter,
+        extractors._subtitle_rate_limiter,
         "wait",
         lambda: (_ for _ in ()).throw(AssertionError("subtitle slot used")),
     )
     seen: dict = {}
-    monkeypatch.setattr(mod.yt_dlp, "YoutubeDL", _fake_ytdl({"comments": RAW}, seen))
+    monkeypatch.setattr(mod.yt_dlp, "YoutubeDL", _fake_ytdl(_page(RAW), seen))
     mod.fetch_top_comments("v", limit=5)
     mod.fetch_top_comments("v", limit=5)
     assert waits == [1, 1]
@@ -122,7 +217,7 @@ def test_fetch_rechecks_cooldown_after_waiting(monkeypatch):
     from merlin.knowledge_sources.plugins.youtube import comments as mod
 
     states = iter([False, True])
-    monkeypatch.setattr(mod._subtitle_rate_limiter, "in_cooldown", lambda: next(states))
+    monkeypatch.setattr(mod._comments_rate_limiter, "in_cooldown", lambda: next(states))
     monkeypatch.setattr(mod._comments_rate_limiter, "wait", lambda: None)
     monkeypatch.setattr(mod, "_cooldown_skip_message", lambda: "blocked meanwhile")
     monkeypatch.setattr(
@@ -135,7 +230,7 @@ def test_fetch_rechecks_cooldown_after_waiting(monkeypatch):
 def test_fetch_respects_limit(no_cooldown, monkeypatch):
     from merlin.knowledge_sources.plugins.youtube import comments as mod
 
-    monkeypatch.setattr(mod.yt_dlp, "YoutubeDL", _fake_ytdl({"comments": RAW}))
+    monkeypatch.setattr(mod.yt_dlp, "YoutubeDL", _fake_ytdl(_page(RAW)))
     assert [c["comment_id"] for c in mod.fetch_top_comments("v", limit=2)] == [
         "c",
         "b",
@@ -148,18 +243,23 @@ def test_fetch_off_or_cooled_down_raises(monkeypatch):
     with pytest.raises(mod.CommentsUnavailable, match="off"):
         mod.fetch_top_comments("v")  # conftest: YOUTUBE_COMMENTS_LIMIT=0
 
-    monkeypatch.setattr(mod._subtitle_rate_limiter, "in_cooldown", lambda: True)
+    monkeypatch.setattr(mod._comments_rate_limiter, "in_cooldown", lambda: True)
     monkeypatch.setattr(mod, "_cooldown_skip_message", lambda: "cooling down")
     with pytest.raises(mod.CommentsUnavailable, match="cooling down"):
         mod.fetch_top_comments("v", limit=5)
 
 
-def test_fetch_ip_block_trips_cooldown(no_cooldown, monkeypatch):
-    from merlin.knowledge_sources.plugins.youtube import comments as mod
+def test_fetch_ip_block_trips_its_own_cooldown(no_cooldown, monkeypatch):
+    from merlin.knowledge_sources.plugins.youtube import comments as mod, extractors
 
     tripped = []
     monkeypatch.setattr(
-        mod._subtitle_rate_limiter, "trip_cooldown", lambda: tripped.append(1) or 60
+        mod._comments_rate_limiter, "trip_cooldown", lambda: tripped.append(1) or 60
+    )
+    monkeypatch.setattr(
+        extractors._subtitle_rate_limiter,
+        "trip_cooldown",
+        lambda: (_ for _ in ()).throw(AssertionError("subtitle cooldown tripped")),
     )
     monkeypatch.setattr(
         mod.yt_dlp, "YoutubeDL", _fake_ytdl(Exception("HTTP Error 429: Too Many"))
@@ -428,3 +528,67 @@ def test_item_chat_context_includes_comments(make_item):
     text = item_instructions(item_id)
     assert "TOP VIEWER COMMENTS" in text
     assert "Loved the ending" in text
+
+
+# --------------------------------------------------------------------------- #
+# Plugin: one watch-page call, pytube only as the fallback
+# --------------------------------------------------------------------------- #
+
+
+def _ingest_with(monkeypatch, watch_page):
+    from merlin.knowledge_sources.base import IngestRequest
+    from merlin.knowledge_sources.plugins.youtube import plugin as plugin_mod
+
+    seen: dict = {}
+
+    class Summ:
+        last_usage: dict = {}
+
+        def summarize(self, **kw):
+            seen["summarize"] = kw
+            return "## Overview\nok", {}, {}
+
+    plugin = plugin_mod.YouTubePlugin()
+    plugin._summarizer = Summ()
+    monkeypatch.setattr(plugin_mod, "fetch_watch_page", watch_page)
+    monkeypatch.setattr(
+        plugin._video_extractor,
+        "extract_video_info",
+        lambda url: seen.setdefault("pytube", True)
+        and {"title": "PT", "channel": "C", "date": "", "views": "", "description": ""},
+    )
+    monkeypatch.setattr(
+        plugin._subtitle_extractor,
+        "extract_subtitles",
+        lambda *a, **k: {
+            "subtitles": [{"start": 0, "duration": 1, "text": "hi"}],
+            "language_code": "en",
+            "transcript_language": "en",
+            "transcript_source": "manual",
+        },
+    )
+    req = IngestRequest(raw_input="https://www.youtube.com/watch?v=abcdefghijk")
+    return plugin.ingest(req), seen
+
+
+def test_ingest_uses_one_watch_page_call(monkeypatch):
+    page = {
+        "info": {"title": "YT", "channel": "C", "date": "14/02/2026",
+                 "views": "1,234", "description": "d", "comment_count": 999},
+        "comments": [_comment("great", 5)],
+    }  # fmt: skip
+    result, seen = _ingest_with(monkeypatch, lambda vid: page)
+    assert "pytube" not in seen
+    assert result.title == "YT" and result.comments == page["comments"]
+    assert result.source_metadata["views"] == 1234
+
+
+def test_ingest_falls_back_to_pytube_without_comments(monkeypatch):
+    from merlin.knowledge_sources.plugins.youtube.comments import CommentsUnavailable
+
+    def blocked(vid):
+        raise CommentsUnavailable("cooling down")
+
+    result, seen = _ingest_with(monkeypatch, blocked)
+    assert seen["pytube"] and result.title == "PT"
+    assert result.comments is None  # "not fetched" → the heal picks it up

@@ -9,7 +9,6 @@ import json
 import re
 from typing import Optional
 
-from merlin.config import settings
 from merlin.core import tunables
 from merlin.core.logging import logger
 from merlin.knowledge_sources.base import (
@@ -18,7 +17,10 @@ from merlin.knowledge_sources.base import (
     KnowledgeSourcePlugin,
 )
 from merlin.knowledge_sources.plugins.youtube.audio_transcriber import AudioTranscriber
-from merlin.knowledge_sources.plugins.youtube.comments import try_fetch_top_comments
+from merlin.knowledge_sources.plugins.youtube.comments import (
+    CommentsUnavailable,
+    fetch_watch_page,
+)
 from merlin.knowledge_sources.plugins.youtube.extractors import (
     SubtitleExtractor,
     SubtitlesUnavailable,
@@ -170,18 +172,14 @@ class YouTubePlugin(KnowledgeSourcePlugin):
         if not video_id:
             raise ValueError(f"Could not extract video ID from: {url}")
 
-        request.report(10, "Fetching video metadata…")
-        video_info = self._video_extractor.extract_video_info(url)
-        if not video_info:
-            raise ValueError("Failed to fetch video metadata from YouTube")
+        request.report(10, "Fetching video details and top comments…")
+        video_info, comments = self._fetch_watch_page(url, video_id)
         video_info["video_id"] = video_id
         request.set_title(video_info.get("title", ""))
 
-        comments = None
-        if settings.youtube_comments_limit > 0:
-            request.report(18, "Fetching top comments…")
-            comments = try_fetch_top_comments(video_id)
-
+        # Subtitles (and the audio fallback) come last: the transcript endpoint
+        # is the one YouTube rate-limits hardest, and it can't take the
+        # metadata/comments down with it any more.
         request.report(25, "Extracting subtitles…")
         # Title + the start of the description: which language the video is
         # presented in, used to tell the original audio from an AI dub.
@@ -353,6 +351,31 @@ class YouTubePlugin(KnowledgeSourcePlugin):
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    def _fetch_watch_page(
+        self, url: str, video_id: str
+    ) -> tuple[dict, list[dict] | None]:
+        """Video metadata + top comments from ONE yt-dlp watch-page call.
+
+        If that call can't run (watch-page cooldown, block, yt-dlp error), fall
+        back to pytube for the metadata alone; comments are then None ("not
+        fetched") and the background comments heal picks them up later.
+        """
+        try:
+            page = fetch_watch_page(video_id)
+            if page["info"].get("title"):
+                return page["info"], page["comments"]
+            logger.warning(f"yt-dlp returned no title for {video_id}; using pytube")
+            comments = page["comments"]
+        except CommentsUnavailable as e:
+            logger.warning(
+                f"Watch-page fetch failed for {video_id} ({e}); using pytube"
+            )
+            comments = None
+        video_info = self._video_extractor.extract_video_info(url)
+        if not video_info:
+            raise ValueError("Failed to fetch video metadata from YouTube")
+        return video_info, comments
 
     @staticmethod
     def pick_summary_language(detected_code: str, user_languages: list[str]) -> str:
