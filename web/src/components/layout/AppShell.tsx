@@ -17,6 +17,7 @@ import { ItemDrawer } from "@/components/reader/ItemDrawer";
 import { OfflineNotice } from "./OfflineNotice";
 import { ITEM_PARAM } from "@/hooks/useItemHref";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
+import { useQuickIngest } from "@/hooks/useQuickIngest";
 import { DESKTOP, PANEL_AUTO_OPEN, useMediaQuery } from "@/hooks/useMediaQuery";
 import { ROUTE_CHANGE_EVENT, useRouteChange } from "@/hooks/useRouteChange";
 import { useUi } from "@/store/ui";
@@ -68,6 +69,21 @@ export function AppShell() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [togglePanel]);
+
+  // ⌘V anywhere outside a text field or dialog: a pasted YouTube link is
+  // ingested straight away. Unlike the ＋ button's clipboard read, a paste
+  // event carries its own data, so this also works over plain HTTP.
+  const { fromText: ingestPasted } = useQuickIngest();
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (ingestPasted(e.clipboardData?.getData("text/plain"))) e.preventDefault();
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [ingestPasted]);
 
   // Every navigation: the drawer has done its job, and anything outside React
   // that animates on route change (motion, view transitions) hears about it.

@@ -2,6 +2,7 @@ import { Plus, Search } from "lucide-react";
 import { Mark } from "@/components/brand/Mark";
 import { IngestRing } from "./IngestRing";
 import { useUi } from "@/store/ui";
+import { useQuickIngest } from "@/hooks/useQuickIngest";
 
 /**
  * Phone header (mockup `.topbar` < 760px): the hat mark sits top-left on EVERY
@@ -27,7 +28,7 @@ export function MobileHeader({
 }) {
   const setDrawerOpen = useUi((s) => s.setDrawerOpen);
   const setPaletteOpen = useUi((s) => s.setPaletteOpen);
-  const openAdd = useUi((s) => s.openAdd);
+  const quickIngest = useQuickIngest();
   return (
     <header className="sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-0.5 border-b border-border bg-bg/90 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-[env(safe-area-inset-top)] backdrop-blur-md">
       <button
@@ -57,8 +58,8 @@ export function MobileHeader({
         <div ref={actionsRef} className="flex shrink-0 items-center gap-0.5" />
       ) : (
         <button
-          onClick={() => openAdd()}
-          aria-label="Add source"
+          onClick={() => void quickIngest.fromClipboard()}
+          aria-label="Paste & add"
           className="grid size-10 place-items-center rounded-[11px] text-fg-muted active:bg-surface"
         >
           <Plus className="size-5" />

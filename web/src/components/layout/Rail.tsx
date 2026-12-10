@@ -6,13 +6,14 @@ import { IngestRing } from "./IngestRing";
 import { PLACES, SETTINGS_PLACE, isCurrent, placeFor, type Place } from "./places";
 import { useIngestActivity } from "@/hooks/useTaskProgress";
 import { useUnreadCount } from "@/hooks/useFeed";
+import { useQuickIngest } from "@/hooks/useQuickIngest";
 import { useUi } from "@/store/ui";
 import { cn } from "@/lib/utils";
 
 /**
  * The icon rail: the ONLY navigation on desktop (mockup `.rail`). The mark on
  * top carries the ingest ring (and tips its hat on hover); the places sit
- * below it; the bottom holds the global tools (search, add, panel). The Feed's
+ * below it; the bottom holds the global tools (search, paste & add, panel). The Feed's
  * gold count is one of the few things allowed to be gold — it says something
  * wants you, and it pulses and ticks up when new items arrive.
  *
@@ -27,7 +28,7 @@ export function Rail({ panelOpen, onTogglePanel }: { panelOpen: boolean; onToggl
   const { pathname } = useLocation();
   const { running } = useIngestActivity();
   const setPaletteOpen = useUi((s) => s.setPaletteOpen);
-  const openAdd = useUi((s) => s.openAdd);
+  const quickIngest = useQuickIngest();
   const isMac = navigator.platform.toLowerCase().includes("mac");
   const ingestLabel = running > 0 ? `${running} ingest${running === 1 ? "" : "s"} running` : undefined;
 
@@ -122,7 +123,10 @@ export function Rail({ panelOpen, onTogglePanel }: { panelOpen: boolean; onToggl
       <RailTool label={`Search (${isMac ? "⌘" : "Ctrl"}K)`} onClick={() => setPaletteOpen(true)}>
         <Search className="size-[18px]" />
       </RailTool>
-      <RailTool label="Add source (A)" onClick={() => openAdd()}>
+      <RailTool
+        label="Paste & add a YouTube link (A: Add source)"
+        onClick={() => void quickIngest.fromClipboard()}
+      >
         <Plus className="size-[18px]" />
       </RailTool>
       <RailTool
