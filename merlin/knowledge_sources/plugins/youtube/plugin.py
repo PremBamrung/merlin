@@ -251,6 +251,7 @@ class YouTubePlugin(KnowledgeSourcePlugin):
             lang=summary_lang,
             description=video_info.get("description", ""),
             comments=comments,
+            comment_count=video_info.get("comment_count"),
         )
         # Token counts + provider-reported cost from the call just made.
         summ_usage = self.summarizer.last_usage or {}
@@ -313,6 +314,7 @@ class YouTubePlugin(KnowledgeSourcePlugin):
                 "summary_language": summary_lang,
                 "thumbnail_url": thumbnail_url,
                 "description": video_info.get("description", ""),
+                "comment_count": video_info.get("comment_count"),
             },
             comments=comments,
         )
@@ -326,6 +328,7 @@ class YouTubePlugin(KnowledgeSourcePlugin):
         user_languages: list[str],
         description: str | None = None,
         comments: list[dict] | None = None,
+        comment_count: int | None = None,
     ) -> tuple[str, dict, dict]:
         """Re-summarise an already-ingested video from its stored transcript.
 
@@ -346,6 +349,7 @@ class YouTubePlugin(KnowledgeSourcePlugin):
             lang=summary_lang,
             description=description,
             comments=comments,
+            comment_count=comment_count,
         )
 
     # ------------------------------------------------------------------

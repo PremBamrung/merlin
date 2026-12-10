@@ -140,6 +140,9 @@ class YouTubeMetadata(Base):
     # When youtube_comments was last fetched (migration 015). NULL = never
     # looked, which is how "no comments" is told apart from "not fetched yet".
     comments_fetched_at = Column(DateTime)
+    # The video's total comment count from the watch page (migration 017).
+    # NULL = unknown; feeds the "top 20 of 1.2k comments" footer.
+    comment_count = Column(Integer)
 
     knowledge_item = relationship("KnowledgeItem", back_populates="youtube_metadata")
 
@@ -161,6 +164,8 @@ class YouTubeComment(Base):
     like_count = Column(Integer, nullable=False, default=0)
     is_pinned = Column(Boolean, nullable=False, default=False)
     is_uploader = Column(Boolean, nullable=False, default=False)  # the creator
+    # ♥-ed by the creator (migration 017).
+    is_hearted = Column(Boolean, nullable=False, default=False)
     posted_at = Column(DateTime)  # approximate — YouTube only says "2 years ago"
 
     knowledge_item = relationship("KnowledgeItem", back_populates="youtube_comments")

@@ -316,6 +316,7 @@ def resummarize(
                 comment_dict(c)
                 for c in YouTubeCommentRepository.list_for_item(session, item_id)
             ]
+            comment_count = meta.comment_count if meta else None
             missing = _missing_youtube_fields(meta)
             # Title is known up front here — surface it on the task row right away.
             BackgroundTaskRepository.set_title(session, task_id, title)
@@ -371,6 +372,7 @@ def resummarize(
             user_languages=langs,
             description=description,
             comments=comments,
+            comment_count=comment_count,
         )
         summ_usage = getattr(plugin.summarizer, "last_usage", None) or {}
         summary_lang = plugin.pick_summary_language(detected, langs)

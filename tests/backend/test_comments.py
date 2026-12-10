@@ -107,12 +107,14 @@ def test_fetch_sorts_pinned_then_likes_and_drops_replies(
     from merlin.knowledge_sources.plugins.youtube import comments as mod
 
     seen: dict = {}
-    monkeypatch.setattr(mod.yt_dlp, "YoutubeDL", _fake_ytdl(_page(RAW), seen))
+    raw = RAW + [{"id": "h", "text": "Hearted", "like_count": 1, "is_favorited": True}]
+    monkeypatch.setattr(mod.yt_dlp, "YoutubeDL", _fake_ytdl(_page(raw), seen))
     out = mod.fetch_top_comments("vid12345678")
 
-    assert [c["comment_id"] for c in out] == ["c", "b", "a"]  # no reply, no blank
+    assert [c["comment_id"] for c in out] == ["c", "b", "a", "h"]  # no reply/blank
     assert out[0]["is_pinned"] and out[0]["is_uploader"]
     assert out[2]["posted_at"] == datetime.fromtimestamp(1_700_000_000, UTC)
+    assert out[3]["is_hearted"] and not out[0]["is_hearted"]
     yt = seen["opts"]["extractor_args"]["youtube"]
     assert yt["comment_sort"] == ["top"]
     assert yt["max_comments"] == ["20", "20", "0"]  # top-level only
@@ -303,26 +305,42 @@ def test_replace_ranks_and_stamps(client, make_item, comments_on):
     assert body["comments"][0]["is_pinned"] is True
 
 
-def test_refresh_replaces_stored_set(client, make_item, monkeypatch):
+def _meta(item_id: str):
+    from merlin.db.engine import SessionFactory
+    from merlin.db.models import YouTubeMetadata
+
+    with SessionFactory() as session:
+        meta = session.get(YouTubeMetadata, item_id)
+        session.expunge(meta)
+        return meta
+
+
+def test_refresh_replaces_stored_set(client, make_item, comments_on, monkeypatch):
     from merlin.services import comments as svc
 
     item_id = make_item(source_id="vidREFRESH1")
     _store(item_id, [_comment("stale")])
     calls = []
 
-    def fake_fetch(video_id, limit=None):
+    def fake_fetch(video_id, comments_limit=None):
         calls.append(video_id)
-        return [_comment("fresh", 42, is_uploader=True)]
+        return {
+            "info": {"comment_count": 777},
+            "comments": [_comment("fresh", 42, is_uploader=True)],
+        }
 
-    monkeypatch.setattr(svc, "fetch_top_comments", fake_fetch)
+    monkeypatch.setattr(svc, "fetch_watch_page", fake_fetch)
     res = client.post(f"/api/items/{item_id}/comments/refresh")
     assert res.status_code == 200
     assert calls == ["vidREFRESH1"]
     assert [c["text"] for c in res.json()["comments"]] == ["fresh"]
     assert res.json()["comments"][0]["is_uploader"] is True
+    assert _meta(item_id).comment_count == 777
 
 
-def test_refresh_failure_is_400_and_keeps_stored(client, make_item, monkeypatch):
+def test_refresh_failure_is_400_and_keeps_stored(
+    client, make_item, comments_on, monkeypatch
+):
     from merlin.knowledge_sources.plugins.youtube.comments import (
         CommentsUnavailable,
     )
@@ -331,10 +349,10 @@ def test_refresh_failure_is_400_and_keeps_stored(client, make_item, monkeypatch)
     item_id = make_item()
     _store(item_id, [_comment("kept")])
 
-    def boom(video_id, limit=None):
+    def boom(video_id, comments_limit=None):
         raise CommentsUnavailable("YouTube said no")
 
-    monkeypatch.setattr(svc, "fetch_top_comments", boom)
+    monkeypatch.setattr(svc, "fetch_watch_page", boom)
     res = client.post(f"/api/items/{item_id}/comments/refresh")
     assert res.status_code == 400
     assert "YouTube said no" in res.json()["error"]["message"]
@@ -457,10 +475,17 @@ def test_comments_block_and_prompt():
     assert s._build_comments_block([{"text": "  "}]) == ""
 
     block = s._build_comments_block(
-        [_comment("x" * 2000, 50, is_uploader=True), _comment("nice {braces}", 2)]
+        [
+            _comment("x" * 2000, 50, is_uploader=True),
+            _comment("nice {braces}", 2, is_hearted=True),
+        ],
+        comment_count=1500,
     )
     assert "## What Viewers Say" in block
-    assert "(50 likes [creator])" in block
+    assert "#1 (50 likes, creator) " in block
+    assert "#2 (2 likes, hearted by creator) nice {braces}" in block
+    assert "Top 2 viewer comments of the 1,500 on the video" in block
+    assert "[#2 #5 #11]" in block  # the model cites, code counts
     assert "x" * 500 + "…" in block and "x" * 501 not in block
 
     prompt = s.template.format(
@@ -471,7 +496,7 @@ def test_comments_block_and_prompt():
         description_block="",
         comments_block=block,
     )
-    assert prompt.index("SUBS") < prompt.index("Top viewer comments")
+    assert prompt.index("SUBS") < prompt.index("viewer comments of the")
     assert "nice {braces}" in prompt
 
 
@@ -531,6 +556,68 @@ def test_item_chat_context_includes_comments(make_item):
 
 
 # --------------------------------------------------------------------------- #
+# "What Viewers Say": [#n] tags → exact figures
+# --------------------------------------------------------------------------- #
+
+VIEWERS = [
+    _comment("Thanks for watching", 3, is_pinned=True, is_uploader=True),
+    _comment("Myth 3 is wrong, it's 9 bars", 4300, is_hearted=True),
+    _comment("Agree on grinders", 900),
+    _comment("Also wrong about beans", 120),
+]
+
+
+def test_viewer_refs_become_exact_counts():
+    from merlin.knowledge_sources.plugins.youtube.summarizer import VideoSummarizer
+
+    summary = (
+        "## Overview\nIntro [#1].\n\n"
+        "## What Viewers Say\n"
+        "- **Pushback on pressure** - myth 3 is off [#2, #4]\n"
+        "- **Grinder agreement** - agree [#3 #99] [#3]\n"
+        "- **Made up** - nothing [#42]\n"
+    )
+    out = VideoSummarizer(model=object()).resolve_viewer_refs(
+        summary, VIEWERS, comment_count=1234
+    )
+    lines = out.split("\n")
+    assert "Intro [#1]." in out  # outside the section: untouched
+    assert lines[4] == (
+        "- **Pushback on pressure** - myth 3 is off _(2 comments · 4.4k likes · "
+        "83% of likes · hearted by creator)_"
+    )
+    # Unknown #99 dropped, duplicate #3 counted once.
+    assert (
+        lines[5]
+        == "- **Grinder agreement** - agree _(1 comment · 900 likes · 17% of likes)_"
+    )
+    assert lines[6] == "- **Made up** - nothing"  # no valid refs → no figures
+    assert out.rstrip().endswith("_Based on the top 4 of 1.2k comments._")
+    assert "[#" not in out.split("## What Viewers Say")[1]
+
+
+def test_viewer_refs_footer_before_next_section_and_no_ops():
+    from merlin.knowledge_sources.plugins.youtube.summarizer import VideoSummarizer
+
+    s = VideoSummarizer(model=object())
+    summary = "## What Viewers Say\n- **A** - b [#1]\n\n## Extra\nmore\n"
+    out = s.resolve_viewer_refs(summary, VIEWERS[:1], comment_count=None)
+    assert out.split("\n")[:5] == [
+        "## What Viewers Say",
+        "- **A** - b _(1 comment · 3 likes · 100% of likes · incl. the creator"
+        " · pinned)_",
+        "",
+        "_Based on the top 1 comment._",
+        "",
+    ]
+    assert "## Extra\nmore" in out
+    assert (
+        s.resolve_viewer_refs("## Overview\nx [#1]", VIEWERS) == "## Overview\nx [#1]"
+    )
+    assert s.resolve_viewer_refs(summary, None) == summary
+
+
+# --------------------------------------------------------------------------- #
 # Plugin: one watch-page call, pytube only as the fallback
 # --------------------------------------------------------------------------- #
 
@@ -580,7 +667,9 @@ def test_ingest_uses_one_watch_page_call(monkeypatch):
     result, seen = _ingest_with(monkeypatch, lambda vid: page)
     assert "pytube" not in seen
     assert result.title == "YT" and result.comments == page["comments"]
+    assert result.source_metadata["comment_count"] == 999
     assert result.source_metadata["views"] == 1234
+    assert seen["summarize"]["comment_count"] == 999
 
 
 def test_ingest_falls_back_to_pytube_without_comments(monkeypatch):

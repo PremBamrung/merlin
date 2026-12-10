@@ -11,13 +11,14 @@ from datetime import UTC
 
 from merlin.config import settings
 from merlin.db.engine import SessionFactory
+from merlin.db.models import YouTubeMetadata
 from merlin.db.repositories.knowledge import (
     KnowledgeItemRepository,
     YouTubeCommentRepository,
 )
 from merlin.knowledge_sources.plugins.youtube.comments import (
     CommentsUnavailable,
-    fetch_top_comments,
+    fetch_watch_page,
 )
 
 
@@ -30,6 +31,7 @@ def comment_dict(c) -> dict:
         "like_count": c.like_count or 0,
         "is_pinned": bool(c.is_pinned),
         "is_uploader": bool(c.is_uploader),
+        "is_hearted": bool(c.is_hearted),
         "posted_at": c.posted_at,
     }
 
@@ -88,12 +90,24 @@ def refresh_comments(item_id: str) -> dict | None:
             raise ValueError("Comments are only available for YouTube videos.")
         video_id = item.youtube_metadata.video_id
 
+    if settings.youtube_comments_limit <= 0:
+        raise ValueError("Comment fetching is off (YOUTUBE_COMMENTS_LIMIT=0)")
     try:
-        fetched = fetch_top_comments(video_id)
+        page = fetch_watch_page(video_id)
     except CommentsUnavailable as e:
         raise ValueError(str(e)) from e
+    if page["comments"] is None:
+        raise ValueError("Couldn't fetch comments (see the log)")
 
-    with SessionFactory() as session:
-        YouTubeCommentRepository.replace(session, item_id, fetched)
-        session.commit()
+    _store(item_id, page["comments"], page["info"].get("comment_count"))
     return list_comments(item_id)
+
+
+def _store(item_id: str, comments: list[dict], comment_count: int | None) -> None:
+    """Replace the stored set (stamps comments_fetched_at) + the video's total."""
+    with SessionFactory() as session:
+        YouTubeCommentRepository.replace(session, item_id, comments)
+        meta = session.get(YouTubeMetadata, item_id)
+        if meta is not None and comment_count is not None:
+            meta.comment_count = comment_count
+        session.commit()

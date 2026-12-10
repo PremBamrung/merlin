@@ -424,6 +424,7 @@ class YouTubeCommentRepository:
                     like_count=c.get("like_count") or 0,
                     is_pinned=bool(c.get("is_pinned")),
                     is_uploader=bool(c.get("is_uploader")),
+                    is_hearted=bool(c.get("is_hearted")),
                     posted_at=c.get("posted_at"),
                 )
             )

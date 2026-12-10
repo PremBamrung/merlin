@@ -92,6 +92,8 @@ def _normalize(raw: dict) -> dict | None:
         "like_count": raw.get("like_count") or 0,
         "is_pinned": bool(raw.get("is_pinned")),
         "is_uploader": bool(raw.get("author_is_uploader")),
+        # The creator ♥-ed it ("hearted by creator").
+        "is_hearted": bool(raw.get("is_favorited")),
         # yt-dlp derives this from "2 years ago" — approximate by design.
         "posted_at": datetime.fromtimestamp(ts, UTC) if ts else None,
     }

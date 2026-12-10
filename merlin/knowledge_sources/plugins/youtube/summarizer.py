@@ -5,6 +5,38 @@ import threading
 from merlin.core.logging import logger
 
 
+_VIEWERS_HEADER = re.compile(r"^\s*##\s*What Viewers Say\b", re.IGNORECASE)
+# "[#2 #5]", "[#2, #5]", "[#2,5]" — a bracketed group that starts with "#n".
+_REF_GROUP = re.compile(r"\s*\[\s*#\d+(?:\s*[,;]?\s*#?\d+)*\s*\]")
+
+
+def _compact(n: int) -> str:
+    """1234 → "1.2k", 2_500_000 → "2.5M"."""
+    for size, suffix in ((1_000_000, "M"), (1_000, "k")):
+        if n >= size:
+            return f"{n / size:.1f}".rstrip("0").rstrip(".") + suffix
+    return str(n)
+
+
+def _theme_stats(comments: list[dict], all_likes: int) -> str:
+    """E.g. 3 comments · 4.3k likes · 38% of likes · hearted by creator."""
+    n = len(comments)
+    parts = [f"{n} comment" + ("" if n == 1 else "s")]
+    likes = sum(c.get("like_count") or 0 for c in comments)
+    if likes:
+        parts.append(f"{_compact(likes)} like" + ("" if likes == 1 else "s"))
+        if all_likes:
+            share = likes / all_likes * 100
+            parts.append(f"{share:.0f}% of likes" if share >= 1 else "<1% of likes")
+    if any(c.get("is_hearted") for c in comments):
+        parts.append("hearted by creator")
+    if any(c.get("is_uploader") for c in comments):
+        parts.append("incl. the creator")
+    if any(c.get("is_pinned") for c in comments):
+        parts.append("pinned")
+    return " · ".join(parts)
+
+
 class VideoSummarizer:
     """Handles video content summarization using LLM."""
 
@@ -142,15 +174,16 @@ Subtitles: {subtitles}
         )
 
     # Viewer comments are context, not content: a few hundred chars each and a
-    # small total keep them from crowding out the transcript.
+    # total cap keep them from crowding out the transcript (the cap fits the
+    # default 20 comments, so every fetched comment can be counted).
     _COMMENT_CHAR_CAP = 500
-    _COMMENTS_TOTAL_CHAR_CAP = 6000
+    _COMMENTS_TOTAL_CHAR_CAP = 10000
 
-    def _build_comments_block(self, comments: list[dict] | None) -> str:
-        """Render the top viewer comments + the instruction to add a closing
-        "## What Viewers Say" section; empty string when there are none (the
-        summary then has no such section)."""
-        lines: list[str] = []
+    def _comments_for_prompt(self, comments: list[dict] | None) -> list[dict]:
+        """The comments that fit the prompt, in order, each with its
+        whitespace-collapsed, length-capped `prompt_text`. `#n` in the prompt
+        (and in the model's [#n] tags) is the 1-based index into this list."""
+        picked: list[dict] = []
         total = 0
         for c in comments or []:
             text = " ".join((c.get("text") or "").split())
@@ -158,29 +191,118 @@ Subtitles: {subtitles}
                 continue
             if len(text) > self._COMMENT_CHAR_CAP:
                 text = text[: self._COMMENT_CHAR_CAP] + "…"
+            cost = len(text) + 40  # + the "#n (likes, tags)" prefix
+            if total + cost > self._COMMENTS_TOTAL_CHAR_CAP:
+                break
+            picked.append({**c, "prompt_text": text})
+            total += cost
+        return picked
+
+    def _build_comments_block(
+        self, comments: list[dict] | None, comment_count: int | None = None
+    ) -> str:
+        """Render the numbered top viewer comments + the instruction to add a
+        closing "## What Viewers Say" section whose bullets cite comment
+        numbers; empty string when there are none (no such section then)."""
+        picked = self._comments_for_prompt(comments)
+        if not picked:
+            return ""
+        lines = []
+        for n, c in enumerate(picked, 1):
             tags = []
             if c.get("is_uploader"):
                 tags.append("creator")
             if c.get("is_pinned"):
                 tags.append("pinned")
-            tag = f" [{', '.join(tags)}]" if tags else ""
-            line = f"- ({c.get('like_count') or 0} likes{tag}) {text}"
-            if total + len(line) > self._COMMENTS_TOTAL_CHAR_CAP:
-                break
-            lines.append(line)
-            total += len(line)
-        if not lines:
-            return ""
+            if c.get("is_hearted"):
+                tags.append("hearted by creator")
+            tag = f", {', '.join(tags)}" if tags else ""
+            likes = c.get("like_count") or 0
+            lines.append(f"#{n} ({likes} likes{tag}) {c['prompt_text']}")
+        of_total = (
+            f" of the {comment_count:,} on the video"
+            if comment_count and comment_count > len(picked)
+            else ""
+        )
         return (
-            "\nTop viewer comments (most-liked first):\n"
+            f"\nTop {len(picked)} viewer comments{of_total} (most-liked first):\n"
             + "\n".join(lines)
             + '\n\nAfter all other sections, end with a "## What Viewers Say" '
             "section (header in English, body in the summary language): 2-4 "
-            "bullets on the main reactions - agreement, pushback, corrections, "
-            "or useful additions viewers raise. Attribute them to viewers, treat "
-            "them as opinions rather than facts, ignore jokes and spam, and "
-            "never let them change what the summary says the video claims.\n"
+            "bullets, one per main reaction - agreement, pushback, corrections, "
+            "or useful additions viewers raise - the most widely shared first. "
+            "Start each bullet with a **bold theme phrase**, then one short "
+            "clause on what those viewers say. End every bullet with the numbers "
+            "of ALL the comments above that express that reaction, in square "
+            "brackets, e.g. [#2 #5 #11]: the comment counts and likes shown to "
+            "the reader are computed from these numbers, so list every matching "
+            "comment and only matching ones (a comment may back more than one "
+            "bullet). Never write counts, like totals or percentages yourself. "
+            "Attribute reactions to viewers, treat them as opinions rather than "
+            "facts, ignore jokes and spam, and never let them change what the "
+            "summary says the video claims.\n"
         )
+
+    def resolve_viewer_refs(
+        self,
+        summary: str,
+        comments: list[dict] | None,
+        comment_count: int | None = None,
+    ) -> str:
+        """Turn the [#n …] tags in "## What Viewers Say" into exact figures.
+
+        Each bullet's tags become "(3 comments · 4.3k likes · 38% of likes ·
+        hearted by creator)", computed from the comments the prompt numbered —
+        the model never writes a number. Unknown numbers are dropped; a bullet
+        left with none loses its tag. A footer says what the section is based
+        on. Text outside the section is untouched; no section → unchanged.
+        """
+        picked = self._comments_for_prompt(comments)
+        lines = summary.split("\n")
+        start = next(
+            (i for i, ln in enumerate(lines) if _VIEWERS_HEADER.match(ln)), None
+        )
+        if start is None or not picked:
+            return summary
+        end = next(
+            (
+                i
+                for i in range(start + 1, len(lines))
+                if lines[i].lstrip().startswith("## ")
+            ),
+            len(lines),
+        )
+        all_likes = sum(c.get("like_count") or 0 for c in picked)
+        for i in range(start + 1, end):
+            groups = _REF_GROUP.findall(lines[i])
+            if not groups:
+                continue
+            refs = sorted(
+                {
+                    int(n)
+                    for g in groups
+                    for n in re.findall(r"\d+", g)
+                    if 1 <= int(n) <= len(picked)
+                }
+            )
+            text = _REF_GROUP.sub("", lines[i]).rstrip()
+            if refs:
+                stats = _theme_stats([picked[n - 1] for n in refs], all_likes)
+                text += f" _({stats})_"
+            lines[i] = text
+        # Footer after the section's last non-blank line.
+        last = end - 1
+        while last > start and not lines[last].strip():
+            last -= 1
+        of_total = (
+            f" of {_compact(comment_count)}"
+            if comment_count and comment_count > len(picked)
+            else ""
+        )
+        noun = "comment" if len(picked) == 1 else "comments"
+        footer = f"_Based on the top {len(picked)}{of_total} {noun}._"
+        lines[last + 1 : last + 1] = ["", footer]
+        return "\n".join(lines)
 
     @property
     def model(self):
@@ -264,6 +386,7 @@ Subtitles: {subtitles}
         lang: str = "english",
         description: str | None = None,
         comments: list[dict] | None = None,
+        comment_count: int | None = None,
     ) -> tuple[str, dict, dict]:
         """Generate a summary of the video content.
 
@@ -278,6 +401,7 @@ Subtitles: {subtitles}
             lang: Target language for the summary
             description: Optional video description for grounding context
             comments: Optional top viewer comments; adds "What Viewers Say"
+            comment_count: The video's total comment count, if known (footer)
         """
         from pydantic_ai import Agent
 
@@ -291,14 +415,14 @@ Subtitles: {subtitles}
             title=title,
             channel=channel,
             description_block=self._build_description_block(description),
-            comments_block=self._build_comments_block(comments),
+            comments_block=self._build_comments_block(comments, comment_count),
         )
 
         self.last_usage = None
         try:
             result = Agent(self.model, name="summarize").run_sync(prompt)
             self.last_usage = self._extract_usage(result)
-            summary = result.output
+            summary = self.resolve_viewer_refs(result.output, comments, comment_count)
 
             duration = (datetime.now() - start_time).total_seconds()
             logger.info(f"Summarization completed in {duration:.2f}s")
