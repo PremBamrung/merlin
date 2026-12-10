@@ -211,6 +211,9 @@ class Settings(BaseSettings):
     # block on that call (a transcript-endpoint 429 no longer drops comments).
     youtube_comments_cooldown: float = 1800.0  # 30 minutes
     youtube_comments_cooldown_max: float = 7200.0  # 2 hour escalation cap
+    # Minimum seconds between YouTube topic searches (Add source dialog, ⌘K,
+    # the chat agent's search_youtube). Light: a search is one results page.
+    youtube_search_min_interval: float = 1.0
     # Background heal: recent YouTube items that missed their comments at
     # ingest get them fetched later, then a (quiet) re-summarise adds the
     # "What Viewers Say" section. At most _max_per_run items per pass (each is

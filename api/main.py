@@ -40,6 +40,7 @@ from .routers import (
     search,
     settings as settings_router,
     topics,
+    youtube,
 )
 from .schemas import HealthResponse
 
@@ -169,6 +170,7 @@ def create_app() -> FastAPI:
 
     app.include_router(items.router)
     app.include_router(search.router)
+    app.include_router(youtube.router)
     app.include_router(home.router)
     app.include_router(topics.router)
     app.include_router(ingest.router)

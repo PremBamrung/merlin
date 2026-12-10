@@ -272,18 +272,26 @@ def submit_youtube(
 
 
 def _inflight_youtube_task(session, video_id: str) -> str | None:
-    """Id of an unfinished YouTube ingest task for `video_id`, if any.
+    """Id of an unfinished YouTube ingest task for `video_id`, if any."""
+    return inflight_youtube_tasks(session).get(video_id)
+
+
+def inflight_youtube_tasks(session) -> dict[str, str]:
+    """``{video_id: task_id}`` for every unfinished YouTube ingest.
 
     Matches on the video id parsed from each task's submitted URL, so
-    ``youtu.be/X`` and ``watch?v=X&t=30`` are the same video.
+    ``youtu.be/X`` and ``watch?v=X&t=30`` are the same video. The oldest task
+    wins when a video somehow has two.
     """
+    out: dict[str, str] = {}
     for task in BackgroundTaskRepository.list_unfinished(session):
         if task.task_type != "ingest_youtube":
             continue
         raw = _parse_json(task.input_data, {}).get("raw_input")
-        if raw and VideoExtractor.parse_video_id(raw) == video_id:
-            return task.id
-    return None
+        video_id = VideoExtractor.parse_video_id(raw) if raw else None
+        if video_id and video_id not in out:
+            out[video_id] = task.id
+    return out
 
 
 def resummarize(

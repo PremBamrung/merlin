@@ -310,6 +310,27 @@ class SearchResponse(BaseModel):
     items: list[SearchHit]
 
 
+class YouTubeSearchResult(BaseModel):
+    """A YouTube video found by topic search, marked against the library."""
+
+    video_id: str
+    url: str
+    title: str
+    channel: str | None = None
+    duration: int | None = None  # seconds
+    view_count: int | None = None
+    thumbnail_url: str
+    # Already in the library (open it instead of ingesting) …
+    item_id: str | None = None
+    # … or already queued / ingesting.
+    task_id: str | None = None
+
+
+class YouTubeSearchResponse(BaseModel):
+    query: str
+    results: list[YouTubeSearchResult]
+
+
 class Task(BaseModel):
     id: str
     task_type: str

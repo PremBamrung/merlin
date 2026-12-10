@@ -36,6 +36,8 @@ os.environ["EMBEDDING_PROVIDER"] = "none"
 os.environ["YOUTUBE_COMMENTS_LIMIT"] = "0"
 os.environ["YOUTUBE_COMMENTS_MIN_INTERVAL"] = "0"
 os.environ["COMMENTS_HEAL_ENABLED"] = "false"
+# No spacing between YouTube topic searches (the yt-dlp call is faked anyway).
+os.environ["YOUTUBE_SEARCH_MIN_INTERVAL"] = "0"
 # Tests assume the code default provider, whatever the local .env picks (the
 # daily driver runs LiteLLM). LiteLLM tests opt in via monkeypatch.
 os.environ["LLM_PROVIDER"] = "openrouter"
