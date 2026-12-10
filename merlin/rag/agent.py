@@ -189,7 +189,7 @@ def is_search_planning_step(messages: list[ModelMessage]) -> bool:
 def _step_thinking(ctx: RunContext[ChatDeps]) -> ModelSettings:
     level = ctx.deps.thinking
     if is_search_planning_step(ctx.messages):
-        level = capped_thinking(level, tunables.get("search_step_thinking"))
+        level = capped_thinking(level, tunables.thinking("search_step"))
     return thinking_model_settings(level) or ModelSettings()
 
 

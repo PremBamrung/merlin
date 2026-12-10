@@ -26,6 +26,7 @@ from merlin.core.logging import logger
 from merlin.core.telemetry import setup_tracing
 from merlin.knowledge_sources.registry import registry
 from merlin.rag.embeddings import get_embedder
+from merlin.services import app_settings
 from merlin.services.chat import thinking_supported
 
 from .errors import install_error_handlers, not_found
@@ -142,6 +143,7 @@ def create_app() -> FastAPI:
             "status": "ok",
             "source_types": registry.source_types(),
             "chat_thinking": thinking_supported(),
+            "chat_thinking_lock": app_settings.chat_thinking_lock(),
         }
 
     # Serve the built SPA when present (prod, same origin → no CORS). A plain

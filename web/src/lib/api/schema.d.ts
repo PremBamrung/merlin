@@ -1172,6 +1172,7 @@ export interface components {
              * @default false
              */
             chat_thinking: boolean;
+            chat_thinking_lock?: components["schemas"]["ProfileLevel"] | null;
         };
         /**
          * HomeGroup
@@ -1566,6 +1567,16 @@ export interface components {
             /** Merge Into */
             merge_into?: string | null;
         };
+        /**
+         * ProfileLevel
+         * @description A thinking level set by a model's profile (MODEL_THINKING).
+         */
+        ProfileLevel: {
+            /** Model */
+            model: string;
+            /** Level */
+            level: string;
+        };
         /** ProposalMemberItem */
         ProposalMemberItem: {
             /** Id */
@@ -1821,11 +1832,23 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "thinking" | "int" | "float" | "model";
+            kind: "thinking" | "int" | "float" | "model" | "profiles" | "limits";
             /** Value */
-            value?: number | string | null;
+            value?: number | string | {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            } | {
+                [key: string]: number;
+            } | null;
             /** Default */
-            default?: number | string | null;
+            default?: number | string | {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            } | {
+                [key: string]: number;
+            } | null;
             /**
              * Overridden
              * @default false
@@ -1837,6 +1860,7 @@ export interface components {
             max?: number | null;
             /** Options */
             options?: string[] | null;
+            profile?: components["schemas"]["ProfileLevel"] | null;
         };
         /** SettingsResponse */
         SettingsResponse: {
@@ -1844,6 +1868,8 @@ export interface components {
             provider: string;
             /** Thinking Supported */
             thinking_supported: boolean;
+            /** Profile Tasks */
+            profile_tasks?: string[];
             /** Sections */
             sections: components["schemas"]["SettingsSection"][];
         };
@@ -1853,7 +1879,7 @@ export interface components {
              * Id
              * @enum {string}
              */
-            id: "thinking" | "chat" | "models" | "grouping";
+            id: "thinking" | "chat" | "models" | "profiles" | "grouping";
             /** Settings */
             settings: components["schemas"]["SettingItem"][];
         };
@@ -3917,7 +3943,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    [key: string]: string | number | null;
+                    [key: string]: unknown;
                 };
             };
         };

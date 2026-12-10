@@ -29,6 +29,7 @@ _SECTIONS: list[tuple[str, list[str]]] = [
     ),
     ("chat", ["chat_max_requests"]),
     ("models", ["chat_model", "ingest_model"]),
+    ("profiles", ["model_thinking", "model_max_concurrency"]),
     ("grouping", ["group_threshold", "related_threshold", "group_min_items"]),
 ]
 
@@ -72,9 +73,15 @@ def list_models() -> dict:
     return {"available": True, "models": models}
 
 
+# Thinking knobs a model profile can replace, and the task it sets them by.
+_KNOB_TASK = {f"{task}_thinking": task for task in tunables.PROFILE_TASKS}
+
+
 def get_settings() -> dict:
     """Every visible knob: value, env default, whether it's overridden, and its
-    options — grouped by section — plus whether thinking control applies."""
+    options — grouped by section — plus whether thinking control applies. A
+    thinking knob the active model's profile replaces carries `profile`
+    ({model, level}): that level is what runs."""
     saved = tunables.overrides()
     sections = []
     for section, keys in _SECTIONS:
@@ -90,16 +97,39 @@ def get_settings() -> dict:
                 "min": t.min,
                 "max": t.max,
                 "options": list(tunables.THINKING_LEVELS)
-                if t.kind == "thinking"
+                if t.kind in ("thinking", "profiles")
                 else None,
+                "profile": _profile_for(key),
             }
+            if t.kind == "limits":
+                item["max"] = tunables.MAX_CONCURRENCY
             items.append(item)
         sections.append({"id": section, "settings": items})
     return {
         "provider": settings.llm_provider_name,
         "thinking_supported": settings.is_litellm,
+        "profile_tasks": list(tunables.PROFILE_TASKS),
         "sections": sections,
     }
+
+
+def _profile_for(key: str) -> dict | None:
+    task = _KNOB_TASK.get(key)
+    level = tunables.profile_level(task) if task else None
+    if level is None:
+        return None
+    role = "chat_model" if task in tunables.CHAT_TASKS else "ingest_model"
+    model = tunables.get(role)
+    return {"model": model, "level": level}
+
+
+def chat_thinking_lock() -> dict | None:
+    """{model, level} when the chat model's profile locks the composers'
+    thinking level (both library chat and the Reader), else None."""
+    level = tunables.profile_level("chat")
+    if level is None or not settings.is_litellm:
+        return None
+    return {"model": tunables.get("chat_model"), "level": level}
 
 
 def update_settings(patch: dict[str, Any]) -> dict:

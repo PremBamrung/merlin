@@ -65,12 +65,10 @@ def _run_structured(schema, system: str, user: str, *, surface: str):
 
     from merlin.rag.model import build_ingest_model
 
-    level = {
-        "classify": tunables.get("classify_thinking"),
-        "discover": tunables.get("discover_thinking"),
-        # Naming groups of takes is batch discovery work too.
-        "group_name": tunables.get("discover_thinking"),
-    }.get(surface)
+    # The ingest model's thinking profile wins over the knobs. Naming groups of
+    # takes is batch discovery work too.
+    task = {"classify": "classify", "discover": "discover", "group_name": "discover"}
+    level = tunables.thinking(task[surface]) if surface in task else None
     agent = Agent(
         build_ingest_model(level),
         output_type=_output_type(schema),

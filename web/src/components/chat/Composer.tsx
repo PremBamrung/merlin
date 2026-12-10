@@ -1,5 +1,5 @@
 import { forwardRef, useMemo, useState, type ReactNode } from "react";
-import { ArrowUp, Brain, Check, Library, Link2, Loader2, Paperclip, X } from "lucide-react";
+import { ArrowUp, Brain, Check, Library, Link2, Loader2, Lock, Paperclip, X } from "lucide-react";
 import type { ChatFilters } from "@/hooks/useAgentChat";
 import { useHealth, useTags, useSourceTypes } from "@/hooks/useMeta";
 import { useIngestYouTube } from "@/hooks/useIngest";
@@ -289,7 +289,9 @@ const THINKING: { level: ThinkingLevel; label: string; hint: string }[] = [
  * (`surface="reader"` for the Reader's item chat, else the library chat), sent
  * with every message. Hidden unless the backend reports it can honour it
  * (`/api/health` → `chat_thinking`, LiteLLM only). `compact` is the Reader's
- * smaller chip.
+ * smaller chip. When the chat model's profile sets the level
+ * (`chat_thinking_lock`, Settings › Per-model profiles) it's a fixed chip: the
+ * server runs that level whatever is stored here.
  */
 export function ThinkingPicker({
   surface = "chat",
@@ -305,6 +307,24 @@ export function ThinkingPicker({
   );
   const [open, setOpen] = useState(false);
   if (!health.data?.chat_thinking) return null;
+  const lock = health.data.chat_thinking_lock;
+  if (lock) {
+    const label = THINKING.find((t) => t.level === lock.level)?.label ?? lock.level;
+    return (
+      <span
+        className={cn(
+          "inline-flex min-w-0 items-center gap-1.5 rounded-full border border-border text-fg-muted",
+          compact ? "h-[26px] px-2 text-[12px]" : "h-[30px] px-2.5 text-[13px]",
+        )}
+        title={`Thinking is set to ${label} by the ${lock.model} profile (Settings › Per-model profiles)`}
+        aria-label={`Thinking: ${label}, set by the ${lock.model} profile`}
+      >
+        <Lock className={compact ? "size-[12px]" : "size-[13px]"} strokeWidth={1.75} />
+        {label}
+        <span className="max-w-[10rem] truncate text-fg-subtle">· {lock.model}</span>
+      </span>
+    );
+  }
   const current = THINKING.find((t) => t.level === thinking) ?? THINKING[2];
 
   return (

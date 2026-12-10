@@ -53,6 +53,18 @@ class Settings(BaseSettings):
     # Topic discovery (clustering the library into proposed topics) — not part
     # of that eval, so it keeps the previous level.
     discover_thinking_level: str = "medium"
+    # Per-model thinking profiles, JSON keyed by model alias, e.g.
+    # MODEL_THINKING='{"strata-qwen4-35b": {"summarize": "high", "classify":
+    # "low", "discover": "high", "search_step": "high", "chat": "high"}}'.
+    # While that alias is the ingest model (summarize/classify/discover) or the
+    # chat model (search_step, and "chat" = the composers' level, locked), its
+    # levels replace the knobs above. Overridable from the Settings page
+    # (core/tunables.py). Tasks a profile leaves out keep the knob's level.
+    model_thinking: dict[str, dict[str, str]] = {}
+    # Per-model cap on requests in flight at once, JSON keyed by model alias,
+    # e.g. MODEL_MAX_CONCURRENCY='{"strata-qwen4-35b": 1}' for a one-slot local
+    # server. Calls over the cap wait in Merlin (chat and ingest share the cap).
+    model_max_concurrency: dict[str, int] = {}
 
     # Agentic chat (Pydantic AI). The chat agent runs independently of the
     # ingest model (summarise/classify). `chat_model` is an optional override;

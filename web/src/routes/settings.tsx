@@ -1,7 +1,24 @@
 import { useState, type ReactNode } from "react";
-import { Brain, Cpu, Layers, MessageSquare, Minus, Plus, RotateCcw } from "lucide-react";
+import {
+  Brain,
+  Cpu,
+  Layers,
+  MessageSquare,
+  Minus,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { useSettings, useSettingsModels, useUpdateSettings } from "@/hooks/useSettings";
-import type { AppSettings, ModelOption, SettingItem } from "@/lib/api/endpoints";
+import type {
+  AppSettings,
+  ConcurrencyLimits,
+  ModelOption,
+  SettingItem,
+  SettingsPatch,
+  ThinkingProfiles,
+} from "@/lib/api/endpoints";
 import { PanelSlot } from "@/components/layout/panel";
 import { PanelButton, PanelSection } from "@/components/layout/PanelParts";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -32,6 +49,11 @@ const SECTIONS: Record<SectionId, { title: string; sub: string; icon: typeof Bra
     title: "Models",
     sub: "Which of your LiteLLM proxy's models each job uses.",
     icon: Cpu,
+  },
+  profiles: {
+    title: "Per-model profiles",
+    sub: "Settings tied to one model. While it's the ingest or chat model, its thinking levels replace the ones above (“—” keeps the Thinking section's level), and a chat level also locks both chat composers. The cap limits how many of its requests run at once; the rest wait their turn.",
+    icon: SlidersHorizontal,
   },
   grouping: {
     title: "Grouping",
@@ -92,7 +114,7 @@ export default function SettingsRoute() {
   const models = useSettingsModels(!!settings.data && settings.data.provider === "litellm");
   const update = useUpdateSettings();
 
-  const save = (key: string, value: string | number | null) => update.mutate({ [key]: value });
+  const save = (key: string, value: SettingsPatch[string]) => update.mutate({ [key]: value });
 
   const renderSection = (section: AppSettings["sections"][number]) => (
     <Section key={section.id} id={section.id}>
@@ -109,26 +131,35 @@ export default function SettingsRoute() {
           models can't be changed here right now.
         </Note>
       )}
-      {section.settings.map((item) => (
-        <Row key={item.key} item={item} onReset={() => save(item.key, null)}>
-          {item.kind === "thinking" ? (
-            <LevelControl
-              item={item}
-              disabled={!settings.data!.thinking_supported}
-              onChange={(v) => save(item.key, v)}
-            />
-          ) : item.kind === "int" || item.kind === "float" ? (
-            <NumberControl item={item} onChange={(v) => save(item.key, v)} />
-          ) : (
-            <ModelControl
-              item={item}
-              models={models.data?.available ? models.data.models : null}
-              loading={models.isLoading}
-              onChange={(v) => save(item.key, v)}
-            />
-          )}
-        </Row>
-      ))}
+      {section.id === "profiles" ? (
+        <ProfilesEditor
+          page={settings.data!}
+          section={section}
+          models={models.data?.available ? models.data.models : null}
+          onSave={(patch) => update.mutate(patch)}
+        />
+      ) : (
+        section.settings.map((item) => (
+          <Row key={item.key} item={item} onReset={() => save(item.key, null)}>
+            {item.kind === "thinking" ? (
+              <LevelControl
+                item={item}
+                disabled={!settings.data!.thinking_supported}
+                onChange={(v) => save(item.key, v)}
+              />
+            ) : item.kind === "int" || item.kind === "float" ? (
+              <NumberControl item={item} onChange={(v) => save(item.key, v)} />
+            ) : (
+              <ModelControl
+                item={item}
+                models={models.data?.available ? models.data.models : null}
+                loading={models.isLoading}
+                onChange={(v) => save(item.key, v)}
+              />
+            )}
+          </Row>
+        ))
+      )}
     </Section>
   );
 
@@ -234,7 +265,7 @@ function Row({
         <p className="mt-1.5 flex flex-wrap items-center gap-x-2 font-mono text-[11.5px] text-fg-subtle">
           <span className="whitespace-nowrap">
             default {def === "" || def == null ? "model's own" : String(def)}
-            {!item.overridden && " · in use"}
+            {!item.overridden && !item.profile && " · in use"}
           </span>
           {item.overridden && (
             <button
@@ -246,8 +277,18 @@ function Row({
             </button>
           )}
         </p>
+        {item.profile && (
+          <p className="mt-1 flex flex-wrap gap-x-1.5 font-mono text-[11.5px] text-fg-muted">
+            <span className="whitespace-nowrap">
+              in use: {LEVEL_LABEL[item.profile.level] ?? item.profile.level}
+            </span>
+            <span className="whitespace-nowrap">
+              · <span className="text-fg">{item.profile.model}</span> profile
+            </span>
+          </p>
+        )}
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className={cn("shrink-0", item.profile && "opacity-60")}>{children}</div>
     </div>
   );
 }
@@ -404,5 +445,265 @@ function ModelControl({
         </option>
       ))}
     </select>
+  );
+}
+
+const TASKS: Record<string, { label: string; group: "ingest" | "chat" }> = {
+  summarize: { label: "Summaries", group: "ingest" },
+  classify: { label: "Tags & topics", group: "ingest" },
+  discover: { label: "Topic discovery", group: "ingest" },
+  search_step: { label: "Choosing searches", group: "chat" },
+  chat: { label: "Answers (locks the composers)", group: "chat" },
+};
+
+const CAPS = [1, 2, 3, 4, 6, 8, 16];
+
+/**
+ * The per-model maps (model_thinking + model_max_concurrency) as one block per
+ * model. Every change saves the whole map. A just-added model lives only here
+ * until it gets a level or a cap (the server drops empty profiles).
+ */
+function ProfilesEditor({
+  page,
+  section,
+  models,
+  onSave,
+}: {
+  page: AppSettings;
+  section: AppSettings["sections"][number];
+  models: ModelOption[] | null;
+  onSave: (patch: SettingsPatch) => void;
+}) {
+  const knob = (key: string) => section.settings.find((s) => s.key === key);
+  const profilesItem = knob("model_thinking");
+  const limitsItem = knob("model_max_concurrency");
+  const profiles = (profilesItem?.value ?? {}) as ThinkingProfiles;
+  const limits = (limitsItem?.value ?? {}) as ConcurrencyLimits;
+  const valueOf = (key: string) =>
+    String(page.sections.flatMap((s) => s.settings).find((s) => s.key === key)?.value ?? "");
+  const ingestModel = valueOf("ingest_model");
+  const chatModel = valueOf("chat_model");
+  const tasks = page.profile_tasks?.length ? page.profile_tasks : Object.keys(TASKS);
+  const levels = profilesItem?.options ?? ["minimal", "low", "medium", "high"];
+
+  const [pending, setPending] = useState<string[]>([]);
+  const [adding, setAdding] = useState("");
+  const names = [...new Set([...Object.keys(profiles), ...Object.keys(limits), ...pending])];
+  const addable = (models ?? []).filter((m) => !names.includes(m.id));
+  const overridden = [profilesItem, limitsItem].filter((i): i is SettingItem => !!i?.overridden);
+
+  const setLevel = (model: string, task: string, level: string) => {
+    const next: ThinkingProfiles = { ...profiles, [model]: { ...(profiles[model] ?? {}) } };
+    if (level) next[model][task] = level;
+    else delete next[model][task];
+    if (!Object.keys(next[model]).length) delete next[model];
+    onSave({ model_thinking: next });
+  };
+  const setCap = (model: string, cap: number | null) => {
+    const next: ConcurrencyLimits = { ...limits };
+    if (cap) next[model] = cap;
+    else delete next[model];
+    onSave({ model_max_concurrency: next });
+  };
+  const remove = (model: string) => {
+    setPending((p) => p.filter((m) => m !== model));
+    const patch: SettingsPatch = {};
+    if (model in profiles) {
+      const next = { ...profiles };
+      delete next[model];
+      patch.model_thinking = next;
+    }
+    if (model in limits) {
+      const next = { ...limits };
+      delete next[model];
+      patch.model_max_concurrency = next;
+    }
+    if (Object.keys(patch).length) onSave(patch);
+  };
+
+  return (
+    <>
+      {!page.thinking_supported && (
+        <Note>
+          Thinking levels only apply on the LiteLLM provider (now: {page.provider}). Caps still
+          apply.
+        </Note>
+      )}
+      {names.length === 0 && (
+        <p className="px-5 py-4 text-[13px] leading-5 text-fg-muted">
+          No profiles yet. Add one for a model that needs its own levels, such as a local model
+          that thinks differently from the cloud default.
+        </p>
+      )}
+      {names.map((model) => (
+        <div key={model} className="px-5 py-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="min-w-0 truncate font-mono text-[13.5px] font-medium text-fg">{model}</p>
+            {model === ingestModel && <Badge>ingest model</Badge>}
+            {model === chatModel && <Badge>chat model</Badge>}
+            <span className="flex-1" />
+            <button
+              onClick={() => remove(model)}
+              className="inline-flex items-center gap-1 rounded text-[12px] text-fg-subtle hover:text-fg"
+              aria-label={`Remove the ${model} profile`}
+            >
+              <X className="size-3.5" /> remove
+            </button>
+          </div>
+          {(["ingest", "chat"] as const).map((group) => (
+            <div key={group} className="mt-3">
+              <p className="eyebrow mb-1.5">
+                {group === "ingest" ? "As ingest model" : "As chat model"}
+              </p>
+              <div className="space-y-2">
+                {tasks
+                  .filter((t) => (TASKS[t]?.group ?? "ingest") === group)
+                  .map((task) => (
+                    <div
+                      key={task}
+                      className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-4"
+                    >
+                      <p
+                        id={`profile-${model}-${task}`}
+                        className="min-w-0 flex-1 text-[13px] text-fg-muted"
+                      >
+                        {TASKS[task]?.label ?? task}
+                      </p>
+                      <Segmented
+                        labelledBy={`profile-${model}-${task}`}
+                        options={["", ...levels]}
+                        value={profiles[model]?.[task] ?? ""}
+                        disabled={!page.thinking_supported}
+                        onChange={(v) => setLevel(model, task, v)}
+                      />
+                    </div>
+                  ))}
+              </div>
+            </div>
+          ))}
+          <div className="mt-3 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-4">
+            <p id={`profile-${model}-cap`} className="min-w-0 flex-1 text-[13px] text-fg-muted">
+              Requests at once
+            </p>
+            <select
+              aria-labelledby={`profile-${model}-cap`}
+              value={limits[model] ?? 0}
+              onChange={(e) => setCap(model, Number(e.target.value) || null)}
+              className="h-[32px] w-full rounded-[9px] border border-border bg-bg px-2.5 font-mono text-[13px] text-fg outline-none transition-colors hover:border-border-strong focus:border-ui-focus-border sm:w-40"
+            >
+              <option value={0}>no cap</option>
+              {[...new Set([...CAPS, limits[model] ?? 1])]
+                .sort((a, b) => a - b)
+                .map((n) => (
+                  <option key={n} value={n}>
+                    {n} at a time
+                  </option>
+                ))}
+            </select>
+          </div>
+        </div>
+      ))}
+      <div className="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center">
+        <select
+          aria-label="Model to add a profile for"
+          value={adding}
+          disabled={!addable.length}
+          onChange={(e) => setAdding(e.target.value)}
+          className="h-[38px] w-full min-w-0 rounded-[9px] border border-border bg-bg px-3 font-mono text-[13px] text-fg outline-none transition-colors hover:border-border-strong focus:border-ui-focus-border disabled:opacity-60 sm:w-72"
+        >
+          <option value="">
+            {!models
+              ? "Proxy models unavailable"
+              : addable.length
+                ? "Pick a model…"
+                : "Every model has a profile"}
+          </option>
+          {addable.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.id}
+            </option>
+          ))}
+        </select>
+        <button
+          disabled={!adding}
+          onClick={() => {
+            setPending((p) => [...p, adding]);
+            setAdding("");
+          }}
+          className="inline-flex h-[38px] items-center justify-center gap-1.5 rounded-[9px] border border-border px-3.5 text-[13px] text-fg transition-colors hover:border-border-strong disabled:opacity-50"
+        >
+          <Plus className="size-3.5" /> Add profile
+        </button>
+      </div>
+      <p className="flex flex-wrap items-center gap-x-2 px-5 py-3 font-mono text-[11.5px] text-fg-subtle">
+        {overridden.length ? (
+          <>
+            <span>saved here, over MODEL_THINKING / MODEL_MAX_CONCURRENCY in .env</span>
+            <button
+              onClick={() => onSave(Object.fromEntries(overridden.map((i) => [i.key, null])))}
+              className="inline-flex items-center gap-1 rounded text-ui-link hover:underline"
+            >
+              <RotateCcw className="size-3" /> reset to .env
+            </button>
+          </>
+        ) : (
+          <span>from .env (MODEL_THINKING / MODEL_MAX_CONCURRENCY) · in use</span>
+        )}
+      </p>
+    </>
+  );
+}
+
+function Badge({ children }: { children: ReactNode }) {
+  return (
+    <span className="rounded-full border border-border bg-surface-2 px-2 py-px text-[11.5px] text-fg-muted">
+      {children}
+    </span>
+  );
+}
+
+function Segmented({
+  labelledBy,
+  options,
+  value,
+  disabled,
+  onChange,
+}: {
+  labelledBy: string;
+  options: string[];
+  value: string;
+  disabled: boolean;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-labelledby={labelledBy}
+      className={cn(
+        "inline-flex self-start rounded-[9px] border border-border bg-bg p-[3px]",
+        disabled && "opacity-50",
+      )}
+    >
+      {options.map((level) => {
+        const on = value === level;
+        return (
+          <button
+            key={level || "none"}
+            role="radio"
+            aria-checked={on}
+            disabled={disabled}
+            title={level ? undefined : "Use the Thinking section's level"}
+            aria-label={level ? undefined : "Use the Thinking section's level"}
+            onClick={() => !on && onChange(level)}
+            className={cn(
+              "h-[28px] rounded-[7px] px-2.5 text-[12.5px] transition-colors disabled:cursor-not-allowed",
+              on ? "bg-surface-2 text-fg shadow-sm" : "text-fg-muted hover:text-fg",
+            )}
+          >
+            {level ? (LEVEL_LABEL[level] ?? level) : "—"}
+          </button>
+        );
+      })}
+    </div>
   );
 }

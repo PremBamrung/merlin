@@ -57,6 +57,8 @@ export function useUpdateSettings() {
     },
     onSuccess: (page, patch) => {
       qc.setQueryData(keys.settings(), page);
+      // The composers' thinking lock (a model profile) rides on /api/health.
+      void qc.invalidateQueries({ queryKey: keys.health() });
       const reset = Object.values(patch).every((v) => v === null);
       toast.success(reset ? "Reset to default" : "Setting saved", {
         description: "Applies from the next request.",

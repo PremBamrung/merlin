@@ -240,8 +240,15 @@ export type AppSettings = components["schemas"]["SettingsResponse"];
 export type SettingItem = components["schemas"]["SettingItem"];
 export type ModelOption = components["schemas"]["ModelOption"];
 export type ModelsList = components["schemas"]["ModelsResponse"];
+/** Per-model thinking profiles: model alias → task → level. */
+export type ThinkingProfiles = Record<string, Record<string, string>>;
+/** Per-model cap on requests in flight: model alias → max. */
+export type ConcurrencyLimits = Record<string, number>;
 /** A partial update: a value overrides that knob, `null` resets it to its env default. */
-export type SettingsPatch = Record<string, string | number | null>;
+export type SettingsPatch = Record<
+  string,
+  string | number | ThinkingProfiles | ConcurrencyLimits | null
+>;
 
 export const getSettings = () => client.get<AppSettings>("/api/settings");
 export const updateSettings = (patch: SettingsPatch) =>

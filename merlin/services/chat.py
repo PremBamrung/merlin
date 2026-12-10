@@ -14,6 +14,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from merlin.core import tunables
 from merlin.rag.agent import ChatDeps, agent, item_agent
 from merlin.rag.model import (
     build_chat_model,
@@ -31,6 +32,7 @@ __all__ = [
     "agent",
     "item_agent",
     "build_chat_model",
+    "chat_thinking",
     "deps_from_filters",
     "deps_from_request",
     "item_instructions",
@@ -39,13 +41,20 @@ __all__ = [
 ]
 
 
+def chat_thinking(requested: str | None) -> str | None:
+    """The level a chat message runs at: the chat model's profile level when it
+    sets one ("chat" — the composers are locked to it), else the composer's
+    `requested` level."""
+    return tunables.profile_level("chat") or requested or None
+
+
 def deps_from_filters(filters: dict | None) -> ChatDeps:
     """Build the per-run dependencies from the chat's FilterBar selections."""
     filters = filters or {}
     deps = ChatDeps(
         source_types=filters.get("source_types") or None,
         tags=filters.get("tags") or None,
-        thinking=filters.get("thinking") or None,
+        thinking=chat_thinking(filters.get("thinking")),
     )
     # "Compare these takes": search and browse only see these items, and the
     # instructions list them. Unknown ids are dropped; if none are left the
@@ -130,9 +139,10 @@ def _parse_tz(name: object) -> tzinfo | None:
 
 def model_settings_from_filters(filters: dict | None) -> dict | None:
     """Per-request model settings for the chat's `filters.thinking` level
-    (minimal|low|medium|high). None — the model's default — when the level is
-    missing/invalid or the provider has no thinking control."""
-    return thinking_model_settings((filters or {}).get("thinking"))
+    (minimal|low|medium|high), or the chat model's locked profile level. None —
+    the model's default — when the level is missing/invalid or the provider has
+    no thinking control."""
+    return thinking_model_settings(chat_thinking((filters or {}).get("thinking")))
 
 
 def item_instructions(item_id: str) -> str:

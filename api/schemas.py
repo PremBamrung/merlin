@@ -481,12 +481,21 @@ class UsageResponse(BaseModel):
     by_model: list[UsageModel]
 
 
+class ProfileLevel(BaseModel):
+    """A thinking level set by a model's profile (MODEL_THINKING)."""
+
+    model: str
+    level: str
+
+
 class HealthResponse(BaseModel):
     status: str
     source_types: list[str] = Field(default_factory=list)
     # Whether chat accepts a per-message `filters.thinking` level (LiteLLM only);
     # the composer hides its thinking picker when false.
     chat_thinking: bool = False
+    # Set when the chat model's thinking profile locks the composers' level.
+    chat_thinking_lock: ProfileLevel | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -529,20 +538,26 @@ class ClearFailedResponse(BaseModel):
 # --------------------------------------------------------------------------- #
 
 
+# `profiles`: model → task → level; `limits`: model → max requests in flight.
+SettingValue = int | float | str | dict[str, dict[str, str]] | dict[str, int] | None
+
+
 class SettingItem(BaseModel):
     key: str
-    kind: Literal["thinking", "int", "float", "model"]
-    value: int | float | str | None = None
+    kind: Literal["thinking", "int", "float", "model", "profiles", "limits"]
+    value: SettingValue = None
     # The env value the knob falls back to on reset.
-    default: int | float | str | None = None
+    default: SettingValue = None
     overridden: bool = False
     min: int | float | None = None
     max: int | float | None = None
     options: list[str] | None = None
+    # A thinking knob the active model's profile replaces: the level that runs.
+    profile: ProfileLevel | None = None
 
 
 class SettingsSection(BaseModel):
-    id: Literal["thinking", "chat", "models", "grouping"]
+    id: Literal["thinking", "chat", "models", "profiles", "grouping"]
     settings: list[SettingItem]
 
 
@@ -550,6 +565,9 @@ class SettingsResponse(BaseModel):
     provider: str
     # Thinking levels only apply on LiteLLM; the page disables them otherwise.
     thinking_supported: bool
+    # What a model profile can set (summarize, classify, discover, search_step,
+    # chat).
+    profile_tasks: list[str] = Field(default_factory=list)
     sections: list[SettingsSection]
 
 
