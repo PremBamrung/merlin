@@ -28,9 +28,13 @@ from merlin.core import tunables
 from merlin.core.logging import logger
 from merlin.db.engine import get_db
 from merlin.rag.model import capped_thinking, thinking_model_settings
-from merlin.rag.prompts import AGENT_SYSTEM_PROMPT, WEB_SEARCH_GUIDANCE
+from merlin.rag.prompts import (
+    AGENT_SYSTEM_PROMPT,
+    WEB_SEARCH_GUIDANCE,
+    YOUTUBE_SEARCH_GUIDANCE,
+)
 from merlin.rag.retriever import HybridRetriever, RetrievedChunk
-from merlin.services import comments, library, topics
+from merlin.services import comments, library, topics, youtube_search
 
 _retriever = HybridRetriever()
 
@@ -318,6 +322,12 @@ def budget_notice(ctx: RunContext[ChatDeps]) -> str:
 def web_search_notice() -> str:
     """Tell the model when to reach for `web_search` — only when it's offered."""
     return WEB_SEARCH_GUIDANCE if settings.is_litellm else ""
+
+
+@agent.instructions
+def youtube_search_notice() -> str:
+    """How to use `search_youtube`: propose videos, never claim to ingest."""
+    return YOUTUBE_SEARCH_GUIDANCE
 
 
 @agent.tool
@@ -720,6 +730,49 @@ def web_search(ctx: RunContext[ChatDeps], query: str) -> str:
     except Exception as exc:  # never crash the run
         logger.warning("web_search failed", exc_info=True)
         return f"web_search failed: {exc}"
+
+
+# --------------------------------------------------------------------------- #
+# YouTube search — find NEW videos to suggest. Unlike every other tool this
+# returns a dict, not text: the adapter streams it to the browser as the tool
+# part's `output`, which the chat renders as a picker under the answer (and the
+# thread saves, so it survives a reload). The user ingests from there; the agent
+# gets no write action. Thumbnail/URL are left out — the UI rebuilds both from
+# `video_id` — to keep the result small in the model's context.
+# --------------------------------------------------------------------------- #
+
+
+@agent.tool
+def search_youtube(ctx: RunContext[ChatDeps], query: str) -> dict | str:
+    """Search YouTube for videos the user could add to their library.
+
+    Only for requests to find, discover or add new videos — never to answer a
+    question. Returns up to 10 videos in YouTube's order; `item_id` marks one
+    already in the library, `task_id` one already being ingested. The user picks
+    what to ingest from a list shown under your answer — you cannot ingest.
+    """
+    if _over_budget(ctx):
+        return _BUDGET_REFUSAL
+    try:
+        found = youtube_search.search(query)
+    except Exception as exc:  # never crash the run (YouTubeSearchError included)
+        logger.warning("search_youtube failed", exc_info=True)
+        return f"search_youtube failed: {exc}"
+    if not found["results"]:
+        return f"No YouTube videos found for {query!r}."
+    keep = (
+        "video_id",
+        "title",
+        "channel",
+        "duration",
+        "view_count",
+        "item_id",
+        "task_id",
+    )
+    return {
+        "query": found["query"],
+        "results": [{k: r.get(k) for k in keep} for r in found["results"]],
+    }
 
 
 def _web_sources(resp) -> list[tuple[str, str]]:

@@ -106,6 +106,24 @@ observation from a single item stays attributed to that item ("in <creator>'s \
 review of X…"), not promoted to a general fact.
 """
 
+# Always in the library agent's instructions (its `search_youtube` tool is
+# always offered). The tool's output becomes a picker under the answer, so the
+# model must neither re-list the results nor claim to have ingested anything.
+YOUTUBE_SEARCH_GUIDANCE = """\
+You also have `search_youtube`, which finds videos on YouTube the user could add \
+to their library. Use it only when the user asks to find, discover or add videos \
+("find me videos about X", "what else is out there on Y") — never to answer a \
+question; answers come from the library. Its results are shown to the user as a \
+list right under your answer, where they tick the videos they want and ingest \
+them themselves. So don't repeat the whole list: point out the few most \
+promising picks by title and why (channel, length, views), and say which ones \
+they already have (`item_id` set) or are already adding (`task_id` set). \
+**You cannot ingest anything** — never say a video was added, queued or \
+summarised; tell the user to pick the ones they want from the list below. \
+Results carry no upload date, so never claim a video is recent.\
+"""
+
+
 # Added to the agent's instructions only when the `web_search` tool is offered
 # (LLM_PROVIDER=litellm) — so the model never hears of a tool it can't call.
 WEB_SEARCH_GUIDANCE = """\

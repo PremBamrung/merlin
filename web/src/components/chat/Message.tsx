@@ -18,6 +18,7 @@ import {
   TextSearch,
   Users,
   LayoutGrid,
+  SquarePlay,
 } from "lucide-react";
 import type { UIMessage } from "ai";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,8 @@ import { AutoGrowTextarea } from "@/components/common/AutoGrowTextarea";
 import { SourceCard } from "@/components/chat/SourceCard";
 import { Mark } from "@/components/brand/Mark";
 import { UsageFooter } from "@/components/chat/UsageFooter";
+import { YouTubePicker } from "@/components/chat/YouTubePicker";
+import { isYouTubeToolOutput } from "@/lib/youtubeTool";
 import {
   CITATIONS_PART,
   SOURCES_VIEWED_PART,
@@ -55,6 +58,7 @@ const TOOL_ICONS: Record<string, typeof Wrench> = {
   list_tags: Tags,
   list_source_types: Layers,
   web_search: Globe,
+  search_youtube: SquarePlay,
 };
 
 // Loose view of a UIMessage part — the SDK's union is wide; we narrow on `type`.
@@ -201,6 +205,16 @@ export const Message = memo(function Message({
   const firstWorkIdx = segments.findIndex((s) => s.kind === "work");
   const showCopy = !isThisStreaming && !!textContent;
   const hasSide = citations.length > 0 || alsoViewed.length > 0 || !!usage;
+  // The agent's YouTube searches, as pick-lists under the answer (outside the
+  // folded work trace: they're for the user to act on, not a step to audit).
+  const ytSearches = parts.flatMap((p) =>
+    isToolPart(p) &&
+    toolName(p) === "search_youtube" &&
+    p.state === "output-available" &&
+    isYouTubeToolOutput(p.output)
+      ? [p.output]
+      : [],
+  );
 
   return (
     <div
@@ -237,6 +251,10 @@ export const Message = memo(function Message({
             </Markdown>
           );
         })}
+
+        {ytSearches.map((out, i) => (
+          <YouTubePicker key={`${out.query}-${i}`} output={out} />
+        ))}
 
         {interrupted && textContent && (
           <span className="mt-1 inline-block rounded border border-dashed border-border-strong px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.08em] text-fg-subtle">
@@ -571,7 +589,9 @@ function workSummary(streaming: boolean, toolParts: AnyPart[]): string {
   const transcripts = count(["search_transcript"]);
   const browses = count(BROWSE_TOOLS);
   const webs = count(["web_search"]);
-  const other = toolParts.length - searches - readCalls - transcripts - browses - webs;
+  const youtubes = count(["search_youtube"]);
+  const other =
+    toolParts.length - searches - readCalls - transcripts - browses - webs - youtubes;
   // A batched `get_items` call reads several sources — count the distinct ids.
   const read = new Set<string>();
   for (const p of toolParts) {
@@ -590,6 +610,9 @@ function workSummary(streaming: boolean, toolParts: AnyPart[]): string {
     bits.push(transcripts > 1 ? `searched transcripts ×${transcripts}` : "searched a transcript");
   }
   if (webs) bits.push(webs > 1 ? `searched the web ×${webs}` : "searched the web");
+  if (youtubes) {
+    bits.push(youtubes > 1 ? `searched YouTube ×${youtubes}` : "searched YouTube");
+  }
   if (other) bits.push(`${other} other step${other === 1 ? "" : "s"}`);
   if (!bits.length) return "Thought it through";
   const s = bits.join(" · ");
@@ -613,6 +636,8 @@ function streamingVerb(name: string): string {
       return "Browsing your library";
     case "web_search":
       return "Searching the web";
+    case "search_youtube":
+      return "Searching YouTube";
     default:
       return "Working";
   }

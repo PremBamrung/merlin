@@ -162,3 +162,147 @@ def test_youtube_failure_is_a_502(client, fake_ydl):
     err = resp.json()["error"]
     assert err["code"] == "upstream_error"
     assert "429" in err["message"]
+
+
+# --------------------------------------------------------------------------- #
+# Chat agent tool: search_youtube
+# --------------------------------------------------------------------------- #
+
+
+class _Ctx:
+    """Minimal RunContext stand-in: the tool only touches ctx.deps."""
+
+    def __init__(self):
+        from merlin.rag.agent import ChatDeps
+
+        self.deps = ChatDeps()
+
+
+def test_search_youtube_tool_returns_compact_results(fake_ydl, make_item):
+    from merlin.rag.agent import search_youtube
+
+    have = make_item(source_id="inlibrary00")
+    fake_ydl.entries = [_entry("inlibrary00"), _entry("brandnew000")]
+
+    ctx = _Ctx()
+    out = search_youtube(ctx, "espresso")  # type: ignore[arg-type]
+
+    assert out == {
+        "query": "espresso",
+        "results": [
+            {
+                "video_id": "inlibrary00",
+                "title": "Video inlibrary00",
+                "channel": "Some Channel",
+                "duration": 600,
+                "view_count": 1234,
+                "item_id": have,
+                "task_id": None,
+            },
+            {
+                "video_id": "brandnew000",
+                "title": "Video brandnew000",
+                "channel": "Some Channel",
+                "duration": 600,
+                "view_count": 1234,
+                "item_id": None,
+                "task_id": None,
+            },
+        ],
+    }
+    # Nothing is cited: YouTube results aren't library sources.
+    assert ctx.deps.cited == {}
+    assert fake_ydl.calls == ["ytsearch15:espresso"]
+
+
+def test_search_youtube_tool_never_raises(fake_ydl):
+    from merlin.rag.agent import search_youtube
+
+    assert "No YouTube videos found" in search_youtube(_Ctx(), "nothing")  # type: ignore[arg-type]
+    fake_ydl.error = RuntimeError("HTTP Error 429")
+    out = search_youtube(_Ctx(), "x")  # type: ignore[arg-type]
+    assert out.startswith("search_youtube failed")
+    assert "429" in out
+
+
+def test_chat_streams_youtube_results_as_tool_output(client, monkeypatch, fake_ydl):
+    """The library agent's search_youtube result reaches the browser as a
+    structured tool output (the picker's data), and the prompt tells the model
+    it can't ingest."""
+    import json
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from tests.backend.test_chat import (
+        _chat_body,
+        _has_tool_return,
+        _patch_model,
+        _sse_objects,
+    )
+
+    fake_ydl.entries = [_entry("brandnew000")]
+    captured: dict = {}
+
+    async def stream_fn(messages, info):
+        captured["tools"] = [t.name for t in info.function_tools]
+        captured["instructions"] = info.instructions or ""
+        if _has_tool_return(messages):
+            yield "Pick the ones you want below."
+        else:
+            yield {
+                0: DeltaToolCall(
+                    name="search_youtube",
+                    json_args=json.dumps({"query": "espresso"}),
+                    tool_call_id="call-yt",
+                )
+            }
+
+    _patch_model(monkeypatch, FunctionModel(stream_function=stream_fn))
+    resp = client.post("/api/chat", json=_chat_body("find me espresso videos"))
+    assert resp.status_code == 200
+
+    outputs = [
+        o["output"]
+        for o in _sse_objects(resp.text)
+        if o.get("type") == "tool-output-available"
+    ]
+    assert outputs == [
+        {
+            "query": "espresso",
+            "results": [
+                {
+                    "video_id": "brandnew000",
+                    "title": "Video brandnew000",
+                    "channel": "Some Channel",
+                    "duration": 600,
+                    "view_count": 1234,
+                    "item_id": None,
+                    "task_id": None,
+                }
+            ],
+        }
+    ]
+    assert "search_youtube" in captured["tools"]
+    assert "You cannot ingest anything" in captured["instructions"]
+
+
+def test_item_chat_never_gets_search_youtube(client, monkeypatch):
+    from pydantic_ai.models.function import FunctionModel
+
+    from tests.backend.test_chat import _chat_body, _patch_model
+
+    monkeypatch.setattr(
+        "merlin.services.library.get_item",
+        lambda _id: {"id": "item-1", "title": "T", "raw_content": "words"},
+    )
+    captured: dict = {}
+
+    async def stream_fn(messages, info):
+        captured["tools"] = [t.name for t in info.function_tools]
+        captured["instructions"] = info.instructions or ""
+        yield "ok"
+
+    _patch_model(monkeypatch, FunctionModel(stream_function=stream_fn))
+    client.post("/api/chat", json=_chat_body("hi", {"item_id": "item-1"}))
+    assert "search_youtube" not in captured["tools"]
+    assert "search_youtube" not in captured["instructions"]
