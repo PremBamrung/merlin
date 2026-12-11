@@ -301,6 +301,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/youtube/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search Youtube */
+        get: operations["search_youtube_api_youtube_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/home": {
         parameters: {
             query?: never;
@@ -2134,6 +2151,37 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** YouTubeSearchResponse */
+        YouTubeSearchResponse: {
+            /** Query */
+            query: string;
+            /** Results */
+            results: components["schemas"]["YouTubeSearchResult"][];
+        };
+        /**
+         * YouTubeSearchResult
+         * @description A YouTube video found by topic search, marked against the library.
+         */
+        YouTubeSearchResult: {
+            /** Video Id */
+            video_id: string;
+            /** Url */
+            url: string;
+            /** Title */
+            title: string;
+            /** Channel */
+            channel?: string | null;
+            /** Duration */
+            duration?: number | null;
+            /** View Count */
+            view_count?: number | null;
+            /** Thumbnail Url */
+            thumbnail_url: string;
+            /** Item Id */
+            item_id?: string | null;
+            /** Task Id */
+            task_id?: string | null;
+        };
     };
     responses: never;
     parameters: never;
@@ -2704,6 +2752,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SearchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_youtube_api_youtube_search_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YouTubeSearchResponse"];
                 };
             };
             /** @description Validation Error */

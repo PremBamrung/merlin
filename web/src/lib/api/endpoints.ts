@@ -180,6 +180,13 @@ export type IngestYouTubeResult = components["schemas"]["IngestYouTubeResponse"]
 export const ingestYouTube = (body: components["schemas"]["IngestYouTubeRequest"]) =>
   client.post<IngestYouTubeResult>("/api/ingest/youtube", body);
 
+// --- YouTube topic search (Add source dialog, ⌘K) -------------------------
+export type YouTubeSearchResult = components["schemas"]["YouTubeSearchResult"];
+export type YouTubeSearchResponse = components["schemas"]["YouTubeSearchResponse"];
+
+export const searchYouTube = (q: string, limit = 10) =>
+  client.get<YouTubeSearchResponse>("/api/youtube/search", { q, limit });
+
 export const resummarize = (
   id: string,
   body: components["schemas"]["ResummarizeRequest"] = {},

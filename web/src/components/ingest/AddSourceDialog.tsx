@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, Loader2 } from "lucide-react";
+import { ChevronDown, Loader2, RotateCw } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -10,31 +10,54 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useUi } from "@/store/ui";
-import { useIngestYouTube } from "@/hooks/useIngest";
+import { useIngestMany, useIngestYouTube } from "@/hooks/useIngest";
+import { useYouTubeSearch } from "@/hooks/useYouTubeSearch";
+import { ApiError } from "@/lib/api/client";
+import { youtubeId } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { YouTubeResults, YouTubeResultsSkeleton } from "./YouTubeResults";
 
 const COMMON_LANGS = ["en", "fr", "es", "de", "it", "pt", "ja", "ko", "zh", "ru"];
 
+/** A link (YouTube or any URL) is summarized; anything else is a topic search. */
+const isLink = (s: string) => !!youtubeId(s) || /^https?:\/\//i.test(s.trim());
+
+/**
+ * Add source: one field for a YouTube link **or** a topic.
+ * - A link → **Summarize**, one step (as before).
+ * - A topic → **Search** YouTube; tick results → **Ingest N** (one ingest per
+ *   pick, one summary toast). Searches run on submit only — never per keystroke.
+ * A non-link prefill (the ⌘K "Search YouTube" row) starts searching on open.
+ */
 export function AddSourceDialog() {
   const open = useUi((s) => s.addOpen);
   const setOpen = useUi((s) => s.setAddOpen);
   const prefill = useUi((s) => s.addPrefill);
 
-  const [url, setUrl] = useState("");
+  const [text, setText] = useState("");
+  // The submitted search; "" = no search yet (the query stays disabled).
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   const [langs, setLangs] = useState<string[]>(["en", "fr"]);
   const [advanced, setAdvanced] = useState(false);
   const ingest = useIngestYouTube();
+  const ingestMany = useIngestMany();
+  const search = useYouTubeSearch(query);
 
-  // Reset form whenever the dialog (re)opens, seeding the URL from any prefill.
-  // This is a genuine effect: it also resets the mutation (a side-effect), so
+  // Reset form whenever the dialog (re)opens, seeding the field from any
+  // prefill — and searching it straight away when it's a topic, not a link.
+  // This is a genuine effect: it also resets the mutations (a side-effect), so
   // the synchronous state resets here are intentional, not derived state.
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     if (open) {
-      setUrl(prefill);
+      setText(prefill);
+      setQuery(prefill.trim() && !isLink(prefill) ? prefill.trim() : "");
+      setPicked(new Set());
       setLangs(["en", "fr"]);
       setAdvanced(false);
       ingest.reset();
+      ingestMany.reset();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, prefill]);
@@ -42,18 +65,62 @@ export function AddSourceDialog() {
 
   const toggleLang = (l: string) =>
     setLangs((cur) => (cur.includes(l) ? cur.filter((x) => x !== l) : [...cur, l]));
+  const languages = langs.length ? langs : ["en"];
+
+  const togglePick = (id: string) =>
+    setPicked((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const t = text.trim();
+  const link = isLink(t);
+  const results = query ? (search.data?.results ?? []) : [];
+  // What the main button does right now. Editing the field after a search
+  // turns it back into Search; a failed search keeps it there (= try again).
+  const mode: "summarize" | "search" | "ingest" = link
+    ? "summarize"
+    : t !== query || search.isError
+      ? "search"
+      : "ingest";
+  const pickedResults = results.filter((r) => picked.has(r.video_id));
+  const busy = ingest.isPending || ingestMany.isPending;
+
+  const runSearch = () => {
+    if (!t) return;
+    setPicked(new Set());
+    ingestMany.reset();
+    if (t === query) search.refetch();
+    else setQuery(t);
+  };
 
   const submit = () => {
-    if (!url.trim() || ingest.isPending) return;
-    ingest.mutate(
-      { url: url.trim(), languages: langs.length ? langs : ["en"] },
-      { onSuccess: () => setOpen(false) },
-    );
+    if (!t || busy) return;
+    if (mode === "summarize") {
+      ingest.mutate({ url: t, languages }, { onSuccess: () => setOpen(false) });
+    } else if (mode === "search") {
+      runSearch();
+    } else if (pickedResults.length) {
+      ingestMany.mutate(
+        { urls: pickedResults.map((r) => r.url), languages },
+        { onSuccess: () => setOpen(false) },
+      );
+    }
   };
+
+  const showResults = !!query && !link;
+  const searchFailed =
+    search.isError &&
+    (search.error instanceof ApiError && search.error.status === 502
+      ? "YouTube search failed — try again."
+      : (search.error as Error).message);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent
+        className={cn(showResults && "sm:max-w-2xl")}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
         }}
@@ -61,27 +128,29 @@ export function AddSourceDialog() {
         <DialogHeader>
           <DialogTitle>Add a source</DialogTitle>
           <DialogDescription>
-            Paste a YouTube URL — Merlin transcribes and summarizes it.
+            Paste a YouTube link to summarize it, or search YouTube by topic.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <div className="space-y-1.5">
-            <label className="eyebrow">YouTube URL</label>
+            <label className="eyebrow" htmlFor="add-source-input">
+              YouTube link or topic
+            </label>
             <Input
+              id="add-source-input"
               autoFocus
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
-                // Enter in the single-line URL field submits — this dialog is
-                // now the only paste-a-link surface, so it has to be as quick
-                // as the omnibox it replaced. ⌘/Ctrl+Enter still works too.
+                // Enter does whatever the main button says: Summarize a link,
+                // Search a topic, or Ingest the picks.
                 if (e.key === "Enter") {
                   e.preventDefault();
                   submit();
                 }
               }}
-              placeholder="https://www.youtube.com/watch?v=…"
+              placeholder="https://youtu.be/…  or  sourdough starter"
             />
           </div>
 
@@ -115,8 +184,53 @@ export function AddSourceDialog() {
             )}
           </div>
 
-          {ingest.isError && (
-            <p className="text-[13px] text-fail">{(ingest.error as Error).message}</p>
+          {showResults && (
+            <section aria-label="YouTube results" className="space-y-2">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="eyebrow truncate">
+                  {search.isFetching ? "Searching YouTube…" : `Results for “${query}”`}
+                </span>
+                {picked.size > 0 && (
+                  <button
+                    onClick={() => setPicked(new Set())}
+                    className="shrink-0 text-[12px] text-fg-subtle hover:text-fg"
+                  >
+                    Clear {picked.size} selected
+                  </button>
+                )}
+              </div>
+              <div className="-mx-1 max-h-[min(50vh,480px)] overflow-y-auto px-1">
+                {search.isFetching ? (
+                  <YouTubeResultsSkeleton />
+                ) : searchFailed ? (
+                  <div className="flex items-center justify-between gap-3 rounded-[10px] border border-border px-3 py-2.5">
+                    <p className="text-[13px] text-fail">{searchFailed}</p>
+                    <Button size="sm" variant="ghost" onClick={runSearch}>
+                      <RotateCw className="size-3.5" />
+                      Retry
+                    </Button>
+                  </div>
+                ) : results.length ? (
+                  <YouTubeResults
+                    results={results}
+                    picked={picked}
+                    onToggle={togglePick}
+                    onOpenItem={() => setOpen(false)}
+                    disabled={busy}
+                  />
+                ) : (
+                  <p className="py-6 text-center text-[13px] text-fg-subtle">
+                    No videos found for “{query}”.
+                  </p>
+                )}
+              </div>
+            </section>
+          )}
+
+          {(ingest.isError || ingestMany.isError) && (
+            <p className="text-[13px] text-fail">
+              {((ingest.error ?? ingestMany.error) as Error).message}
+            </p>
           )}
         </div>
 
@@ -124,9 +238,22 @@ export function AddSourceDialog() {
           <Button variant="ghost" onClick={() => setOpen(false)}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={!url.trim() || ingest.isPending}>
-            {ingest.isPending && <Loader2 className="size-4 animate-spin" />}
-            Summarize
+          <Button
+            onClick={submit}
+            disabled={
+              !t ||
+              busy ||
+              (mode === "ingest" && pickedResults.length === 0)
+            }
+          >
+            {busy && <Loader2 className="size-4 animate-spin" />}
+            {mode === "summarize"
+              ? "Summarize"
+              : mode === "search"
+                ? "Search"
+                : pickedResults.length
+                  ? `Ingest ${pickedResults.length}`
+                  : "Ingest"}
           </Button>
         </div>
       </DialogContent>

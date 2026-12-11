@@ -65,6 +65,69 @@ export function useIngestYouTube() {
   });
 }
 
+/** Ingest several YouTube videos at once (picks from a topic search): one
+ * `POST /api/ingest/youtube` per URL — the endpoint's own dedup and in-flight
+ * checks still apply to each — then ONE toast for the whole batch instead of
+ * one per video.
+ *
+ * Resolves to how many were queued (new or already running); rejects only
+ * when every request failed, so the dialog can keep itself open and show why.
+ * A pick that turned out to be in the library already (ingested since the
+ * search ran) is counted in the toast rather than opening the re-summarize
+ * prompt — it's a batch, there's no single video to ask about. */
+export function useIngestMany() {
+  const qc = useQueryClient();
+  const addTask = useActiveTasks((s) => s.add);
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  return useMutation({
+    mutationFn: async ({ urls, languages }: { urls: string[]; languages: string[] }) => {
+      const settled = await Promise.allSettled(
+        urls.map((url) => ingestYouTube({ url, languages })),
+      );
+      const failed = settled.filter((s) => s.status === "rejected");
+      if (failed.length === settled.length) {
+        throw (failed[0] as PromiseRejectedResult).reason as Error;
+      }
+      let queued = 0;
+      let running = 0;
+      let existing = 0;
+      for (const s of settled) {
+        if (s.status !== "fulfilled") continue;
+        const res = s.value;
+        if (res.status === "exists") existing++;
+        else if (res.task_id) {
+          addTask(res.task_id);
+          if (res.status === "in_progress") running++;
+          else queued++;
+        }
+      }
+      return { queued, running, existing, failed: failed.length };
+    },
+    onSuccess: ({ queued, running, existing, failed }) => {
+      qc.invalidateQueries({ queryKey: keys.tasks() });
+      qc.invalidateQueries({ queryKey: keys.youtubeSearch() });
+      const notes = [
+        running && `${running} already in the queue`,
+        existing && `${existing} already in your library`,
+        failed && `${failed} failed`,
+      ].filter(Boolean);
+      const view =
+        pathname === "/library" || pathname === "/"
+          ? undefined
+          : { label: "View", onClick: () => navigate("/library") };
+      if (queued === 0) {
+        toast.info("Nothing new to ingest", { description: notes.join(" · ") });
+        return;
+      }
+      toast.success(`Queued ${queued} ${queued === 1 ? "video" : "videos"}`, {
+        description: notes.length ? notes.join(" · ") : undefined,
+        action: view,
+      });
+    },
+  });
+}
+
 /** Cancel an in-progress ingest task. The terminal `cancelled` state arrives
  * via the SSE stream (useTaskProgress), which drops it from the active list. */
 export function useCancelTask() {

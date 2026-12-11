@@ -3,7 +3,7 @@ import { Command } from "cmdk";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { MessageSquare, Plus, Search, Sparkles } from "lucide-react";
+import { MessageSquare, Plus, Search, Sparkles, SquarePlay } from "lucide-react";
 import { searchLibrary, type SearchHit } from "@/lib/api/endpoints";
 import { useUi } from "@/store/ui";
 import { useDebounced } from "@/hooks/useDebounced";
@@ -178,6 +178,23 @@ export function CommandPalette() {
         )}
 
         <Command.Group heading={<GroupHead left="Actions" />}>
+          {q && !looksLikeLink(q) && (
+            // Opens Add source with the search already running (the dialog
+            // searches a non-link prefill on open).
+            <Row value="search youtube" onSelect={() => go(() => openAdd(q))}>
+              <PlainIcon>
+                <SquarePlay className="size-[18px]" />
+              </PlainIcon>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[14px] font-medium leading-5 text-fg">
+                  Search YouTube: “{q}”
+                </span>
+                <span className="block font-mono text-[11px] leading-4 text-fg-subtle">
+                  pick videos to summarize
+                </span>
+              </span>
+            </Row>
+          )}
           <Row value="add source" onSelect={() => go(() => openAdd(looksLikeLink(q) ? q : ""))}>
             <PlainIcon>
               <Plus className="size-[18px]" />
@@ -185,7 +202,7 @@ export function CommandPalette() {
             <span className="min-w-0 flex-1">
               <span className="block text-[14px] font-medium leading-5 text-fg">Add a source…</span>
               <span className="block font-mono text-[11px] leading-4 text-fg-subtle">
-                paste a YouTube link
+                paste a YouTube link, or search a topic
               </span>
             </span>
             <Kbd>A</Kbd>
