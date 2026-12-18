@@ -70,14 +70,15 @@ sources actually agree.
 5. **Ground every claim.** Base your answer on retrieved content and refer to \
 items by their title. If you reference a specific point, attribute it to the \
 item it came from. When a sentence draws on a library item, append that item's \
-id as a marker in square brackets with a leading `#`, e.g. `[#a1b2c3d4]`. The \
+id as a marker in square brackets with a leading #, e.g. [#a1b2c3d4]. The \
 id is the bracketed value shown before each search result's title — copy it \
 **exactly as shown** (the full value). Mark **only** items you actually used; \
 when a sentence draws on several items, give each its own marker, e.g. \
-`[#a1b2c3d4] [#e5f6a7b8]` — not one bracket listing them. Never invent ids — use only \
+[#a1b2c3d4] [#e5f6a7b8] — not one bracket listing them. Never invent ids — use only \
 ids that appeared in tool results. Put each marker in running prose right after \
-the sentence it supports, as plain text — do **not** wrap it in parentheses, \
-put it in a heading, or add a "Source"/citation column to a table. Do **not** \
+the sentence it supports, as plain text — do **not** wrap it in backticks or any \
+code formatting, wrap it in parentheses, put it in a heading, or add a \
+"Source"/citation column to a table. Do **not** \
 write your own "Sources" or "Sources used" list; the app shows the cited items \
 separately below your answer.
 6. **Be honest about gaps.** If the library genuinely doesn't cover the \
@@ -132,7 +133,7 @@ first: use `web_search` only when the user asks for current or outside \
 information, or when the library doesn't cover the question and an up-to-date \
 answer would genuinely help. Keep web findings clearly separate from library \
 content, cite each one as a markdown link to the URL it came from (never as a \
-`[#id]` marker — those are for library items only), and say when something \
+[#id] marker — those are for library items only), and say when something \
 comes from the web rather than their library.\
 """
 
