@@ -26,10 +26,18 @@ const MARKER_RE = new RegExp(GROUP, "g");
  * "DamsShiro ([id])" or "nerfés ([id] [id2])" — strip the whole group so no
  * empty "()" is left behind. Plain "(text)" is untouched. */
 const WRAPPED_MARKER_RE = new RegExp(`\\(\\s*(?:${GROUP}\\s*)+\\)`, "g");
+/** An inline code span holding nothing but markers, e.g. "`[#a]`" or
+ * "`[#a] [#b]`". Some models copy the prompt's backtick-formatted example
+ * literally; left alone, the chip link rewritten inside the span would render
+ * as raw `[1](#cite-…)` code. The closing backtick may still be streaming in
+ * (`$`). Each group starts with `[`, so the `\s*` between groups can't overlap
+ * it — still linear. */
+const CODE_WRAPPED_MARKER_RE = new RegExp(`\`\\s*(${GROUP}(?:\\s*${GROUP})*)\\s*(?:\`|$)`, "g");
 /** A marker still mid-stream (no closing `]` yet) at the very end of the text,
- * so a half-typed `[0dd1864…` or `[#a, #b…` never flashes while streaming. */
+ * so a half-typed `[0dd1864…` or `[#a, #b…` never flashes while streaming —
+ * nor the opening backtick of a code-wrapped one. */
 // One flat character class (no nested quantifiers), so it stays linear.
-const PARTIAL_MARKER_RE = /\[[\s#,;0-9a-fA-F-]*$/;
+const PARTIAL_MARKER_RE = /`?\[[\s#,;0-9a-fA-F-]*$/;
 const ID_RE = new RegExp(ID, "g");
 
 const isBlank = (ch: string | undefined) => ch === " " || ch === "\t";
@@ -71,11 +79,16 @@ function dropPartial(text: string): string {
   return text.slice(0, end);
 }
 
+/** Drop the backticks around marker-only code spans, keeping the markers. */
+function unwrapCodeMarkers(text: string): string {
+  return text.replace(CODE_WRAPPED_MARKER_RE, "$1");
+}
+
 /** Remove citation markers from answer text. Used for the copy action and
  * anywhere markers mean nothing (Home previews). */
 export function stripCitationMarkers(text: string): string {
   // Marker-only parens first, before the bare markers inside them.
-  const noWrapped = replaceMarkers(text, WRAPPED_MARKER_RE, () => "");
+  const noWrapped = replaceMarkers(unwrapCodeMarkers(text), WRAPPED_MARKER_RE, () => "");
   return dropPartial(replaceMarkers(noWrapped, MARKER_RE, () => ""));
 }
 
@@ -108,7 +121,7 @@ export function linkifyCitationMarkers(
   messageId: string,
 ): string {
   if (!citations.length) return stripCitationMarkers(text);
-  const linked = replaceMarkers(text, MARKER_RE, (group) => {
+  const linked = replaceMarkers(unwrapCodeMarkers(text), MARKER_RE, (group) => {
     const ids = group.match(ID_RE) ?? [];
     return [...new Set(ids.map((id) => citationIndex(id, citations)))]
       .filter((idx) => idx >= 0)
