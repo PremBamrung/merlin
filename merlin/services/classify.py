@@ -160,10 +160,11 @@ def _record_usage(result, *, surface: str = "classify") -> None:
                 model = name
         from merlin.services import usage
 
+        model = model or tunables.get("ingest_model")
         usage.record(
             surface=surface,
-            provider=settings.llm_provider_name,
-            model=model or tunables.get("ingest_model"),
+            provider=usage.provider_for(model),
+            model=model,
             input_tokens=getattr(u, "input_tokens", None),
             output_tokens=getattr(u, "output_tokens", None),
             cache_read_tokens=getattr(u, "cache_read_tokens", None),

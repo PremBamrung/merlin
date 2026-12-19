@@ -66,6 +66,31 @@ class Settings(BaseSettings):
     # server. Calls over the cap wait in Merlin (chat and ingest share the cap).
     model_max_concurrency: dict[str, int] = {}
 
+    # Local LLM (an OpenAI-compatible server on a machine that isn't always on,
+    # e.g. a desktop GPU over Tailscale). Empty base URL = no Local mode. In
+    # Local mode (`llm_mode`, switched from the web UI) every ingest + chat call
+    # tries this endpoint first and falls back to the provider above when it
+    # can't be reached, then skips it for `local_llm_cooldown_seconds` (or until
+    # the probe sees it again). See docs/LOCAL_LLM.md.
+    local_llm_base_url: str = ""  # e.g. http://100.x.y.z:8080/v1
+    local_llm_api_key: str = ""
+    local_llm_model: str = ""  # the id the server lists at /v1/models
+    # Fail fast when the machine is off/asleep; a long read for slow generation.
+    local_llm_connect_timeout: float = 3.0
+    local_llm_read_timeout: float = 600.0
+    # Default for the Settings-page knob (seconds on the cloud after a failure).
+    local_llm_cooldown_seconds: int = 300
+    # How often the background probe checks the endpoint while in Local mode.
+    local_llm_probe_interval: float = 30.0
+    # Merlin thinking level → the server's `reasoning_effort` (JSON). The default
+    # fits a server offering none/low/high/max.
+    local_llm_effort_map: dict[str, str] = {
+        "minimal": "none",
+        "low": "low",
+        "medium": "high",
+        "high": "high",
+    }
+
     # Agentic chat (Pydantic AI). The chat agent runs independently of the
     # ingest model (summarise/classify). `chat_model` is an optional override;
     # it falls back to the provider's default model so no new config.
@@ -99,6 +124,10 @@ class Settings(BaseSettings):
     def chat_model_name(self) -> str:
         """Model id for the chat agent — explicit override or provider default."""
         return self.chat_model or self.ingest_model_name
+
+    @property
+    def local_llm_configured(self) -> bool:
+        return bool(self.local_llm_base_url.strip() and self.local_llm_model.strip())
 
     @property
     def llm_provider_name(self) -> str:

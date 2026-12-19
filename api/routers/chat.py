@@ -38,6 +38,7 @@ from merlin.services import (
     chat_history,
     chat_turns,
     library,
+    llm_source,
     usage as usage_service,
 )
 
@@ -181,8 +182,13 @@ def _turn_usage(result) -> dict:
     input_tokens = getattr(u, "input_tokens", None) if u is not None else None
     output_tokens = getattr(u, "output_tokens", None) if u is not None else None
     cache_read = getattr(u, "cache_read_tokens", None) if u is not None else None
-    cost = llm_pricing.token_cost(
-        model, input_tokens or 0, output_tokens or 0, cache_read or 0
+    local = usage_service.provider_for(model) == llm_pricing.LOCAL_PROVIDER
+    cost = (
+        0.0
+        if local
+        else llm_pricing.token_cost(
+            model, input_tokens or 0, output_tokens or 0, cache_read or 0
+        )
     )
     last = _last_response_usage(result)
     context_used = None
@@ -198,7 +204,12 @@ def _turn_usage(result) -> dict:
         "cost_usd": cost,
         "cost_estimated": cost is not None,
         "context_used": context_used,
-        "context_limit": app_settings.effective("chat_context_window") or None,
+        "context_limit": (
+            llm_source.local_context_window()
+            if local
+            else app_settings.effective("chat_context_window")
+        )
+        or None,
     }
 
 

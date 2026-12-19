@@ -561,7 +561,7 @@ SettingValue = int | float | str | dict[str, dict[str, str]] | dict[str, int] | 
 
 class SettingItem(BaseModel):
     key: str
-    kind: Literal["thinking", "int", "float", "model", "profiles", "limits"]
+    kind: Literal["thinking", "int", "float", "model", "profiles", "limits", "mode"]
     value: SettingValue = None
     # The env value the knob falls back to on reset.
     default: SettingValue = None
@@ -574,7 +574,7 @@ class SettingItem(BaseModel):
 
 
 class SettingsSection(BaseModel):
-    id: Literal["thinking", "chat", "models", "profiles", "grouping"]
+    id: Literal["source", "thinking", "chat", "models", "profiles", "grouping"]
     settings: list[SettingItem]
 
 
@@ -586,6 +586,33 @@ class SettingsResponse(BaseModel):
     # chat).
     profile_tasks: list[str] = Field(default_factory=list)
     sections: list[SettingsSection]
+
+
+class LocalLlm(BaseModel):
+    configured: bool
+    model: str | None = None
+    base_url: str | None = None
+    # The served model's context window, from the last good probe.
+    context_window: int | None = None
+    # Last known reachability (None = not checked yet).
+    reachable: bool | None = None
+    # While set, calls skip local and go to the cloud (ISO time).
+    down_until: str | None = None
+    last_checked: str | None = None
+    error: str | None = None
+
+
+class LlmStatus(BaseModel):
+    mode: Literal["cloud", "local"]
+    # Where calls go right now: local, the cloud while local is down
+    # ("fallback"), or the cloud by choice.
+    active: Literal["local", "fallback", "cloud"]
+    local: LocalLlm
+    cooldown_seconds: int
+
+
+class LlmModeRequest(BaseModel):
+    mode: Literal["cloud", "local"]
 
 
 class ModelOption(BaseModel):

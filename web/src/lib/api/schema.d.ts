@@ -1001,6 +1001,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/llm/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Status */
+        get: operations["status_api_llm_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/llm/mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Mode */
+        put: operations["set_mode_api_llm_mode_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/llm/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Probe */
+        post: operations["probe_api_llm_probe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -1546,6 +1597,49 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** LlmModeRequest */
+        LlmModeRequest: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "cloud" | "local";
+        };
+        /** LlmStatus */
+        LlmStatus: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "cloud" | "local";
+            /**
+             * Active
+             * @enum {string}
+             */
+            active: "local" | "fallback" | "cloud";
+            local: components["schemas"]["LocalLlm"];
+            /** Cooldown Seconds */
+            cooldown_seconds: number;
+        };
+        /** LocalLlm */
+        LocalLlm: {
+            /** Configured */
+            configured: boolean;
+            /** Model */
+            model?: string | null;
+            /** Base Url */
+            base_url?: string | null;
+            /** Context Window */
+            context_window?: number | null;
+            /** Reachable */
+            reachable?: boolean | null;
+            /** Down Until */
+            down_until?: string | null;
+            /** Last Checked */
+            last_checked?: string | null;
+            /** Error */
+            error?: string | null;
+        };
         /** ModelOption */
         ModelOption: {
             /** Id */
@@ -1838,7 +1932,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "thinking" | "int" | "float" | "model" | "profiles" | "limits";
+            kind: "thinking" | "int" | "float" | "model" | "profiles" | "limits" | "mode";
             /** Value */
             value?: number | string | {
                 [key: string]: {
@@ -1885,7 +1979,7 @@ export interface components {
              * Id
              * @enum {string}
              */
-            id: "thinking" | "chat" | "models" | "profiles" | "grouping";
+            id: "source" | "thinking" | "chat" | "models" | "profiles" | "grouping";
             /** Settings */
             settings: components["schemas"]["SettingItem"][];
         };
@@ -4053,6 +4147,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelsResponse"];
+                };
+            };
+        };
+    };
+    status_api_llm_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmStatus"];
+                };
+            };
+        };
+    };
+    set_mode_api_llm_mode_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LlmModeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    probe_api_llm_probe_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmStatus"];
                 };
             };
         };

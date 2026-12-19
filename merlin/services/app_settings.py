@@ -14,10 +14,14 @@ import httpx
 from merlin.config import settings
 from merlin.core import tunables
 from merlin.core.logging import logger
+from merlin.rag.model import thinking_supported
 
 # The knobs the page shows, in order. `chat_context_window` is derived (set when
 # the chat model is picked), so it's not listed.
 _SECTIONS: list[tuple[str, list[str]]] = [
+    # Local/Cloud: the mode itself is switched from the toggle (services.
+    # llm_source); only the cooldown is a plain knob.
+    ("source", ["local_cooldown_seconds"]),
     (
         "thinking",
         [
@@ -107,7 +111,7 @@ def get_settings() -> dict:
         sections.append({"id": section, "settings": items})
     return {
         "provider": settings.llm_provider_name,
-        "thinking_supported": settings.is_litellm,
+        "thinking_supported": thinking_supported(),
         "profile_tasks": list(tunables.PROFILE_TASKS),
         "sections": sections,
     }
@@ -119,17 +123,16 @@ def _profile_for(key: str) -> dict | None:
     if level is None:
         return None
     role = "chat_model" if task in tunables.CHAT_TASKS else "ingest_model"
-    model = tunables.get(role)
-    return {"model": model, "level": level}
+    return {"model": tunables.active_model(role), "level": level}
 
 
 def chat_thinking_lock() -> dict | None:
     """{model, level} when the chat model's profile locks the composers'
     thinking level (both library chat and the Reader), else None."""
     level = tunables.profile_level("chat")
-    if level is None or not settings.is_litellm:
+    if level is None or not thinking_supported():
         return None
-    return {"model": tunables.get("chat_model"), "level": level}
+    return {"model": tunables.active_model("chat_model"), "level": level}
 
 
 def update_settings(patch: dict[str, Any]) -> dict:

@@ -261,3 +261,14 @@ export const getSettings = () => client.get<AppSettings>("/api/settings");
 export const updateSettings = (patch: SettingsPatch) =>
   client.patch<AppSettings>("/api/settings", patch);
 export const getSettingsModels = () => client.get<ModelsList>("/api/settings/models");
+
+// --------------------------------------------------------------------------- //
+// Local/Cloud LLM source — local endpoint first, cloud as fallback
+// --------------------------------------------------------------------------- //
+
+export type LlmStatus = components["schemas"]["LlmStatus"];
+export type LlmMode = LlmStatus["mode"];
+
+export const getLlmStatus = () => client.get<LlmStatus>("/api/llm/status");
+export const setLlmMode = (mode: LlmMode) => client.put<LlmStatus>("/api/llm/mode", { mode });
+export const probeLlm = () => client.post<LlmStatus>("/api/llm/probe");

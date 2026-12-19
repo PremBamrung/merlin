@@ -24,6 +24,16 @@ from merlin.db.engine import SessionFactory
 from merlin.db.models import LlmUsage
 
 
+def provider_for(model: str | None) -> str:
+    """The provider label for a call answered by `model`: "local" when it's the
+    local LLM's model (Local mode, merlin.core.local_llm), else the cloud
+    provider. Calls are labelled by the model that actually answered, so a
+    fallback to the cloud is billed as the cloud."""
+    if settings.local_llm_configured and model and model == settings.local_llm_model:
+        return llm_pricing.LOCAL_PROVIDER
+    return settings.llm_provider_name
+
+
 def record(
     *,
     surface: str,
@@ -174,8 +184,10 @@ def record_chat_turn(
     cost comes from the pricing map alone (NULL for unpriced Gemini models —
     "unknown" in Insights, never a wrong number).
     """
-    provider = settings.llm_provider_name
-    if settings.is_litellm:
+    provider = provider_for(model)
+    if provider == llm_pricing.LOCAL_PROVIDER:
+        cost, complete = 0.0, True
+    elif settings.is_litellm:
         cost, complete = None, False
     else:
         cost, complete = fetch_openrouter_costs(generation_ids)

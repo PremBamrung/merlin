@@ -19,6 +19,9 @@ Token prices are USD per 1M tokens. Audio is USD per hour of input audio.
 
 from __future__ import annotations
 
+# Provider label of the self-hosted local LLM (merlin.core.local_llm): free.
+LOCAL_PROVIDER = "local"
+
 # As-of date for the figures below. Bump this whenever you revise a price.
 PRICING_AS_OF = "2026-06"
 
@@ -118,6 +121,8 @@ def cost(
     """
     if audio_seconds:
         return audio_cost(model, audio_seconds)
+    if provider == LOCAL_PROVIDER:
+        return 0.0  # self-hosted: no per-token bill
     if input_tokens or output_tokens:
         return token_cost(model, input_tokens, output_tokens, cache_read_tokens)
     return None

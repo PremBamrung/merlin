@@ -42,4 +42,6 @@ export const keys = {
   // Settings page: the knobs, and the model aliases the LiteLLM proxy serves.
   settings: () => ["settings"] as const,
   settingsModels: () => ["settings", "models"] as const,
+  // Local/Cloud: the mode and whether the local LLM is reachable.
+  llmStatus: () => ["llm-status"] as const,
 };

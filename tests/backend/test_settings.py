@@ -72,6 +72,7 @@ def test_get_settings_defaults_come_from_env(client, monkeypatch):
     page = client.get("/api/settings").json()
 
     assert [s["id"] for s in page["sections"]] == [
+        "source",
         "thinking",
         "chat",
         "models",

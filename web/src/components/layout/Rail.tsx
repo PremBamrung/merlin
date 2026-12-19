@@ -3,6 +3,7 @@ import { Link, NavLink, useLocation } from "react-router-dom";
 import { PanelLeft, Plus, Search } from "lucide-react";
 import { Mark } from "@/components/brand/Mark";
 import { IngestRing } from "./IngestRing";
+import { LlmModeToggle } from "./LlmModeToggle";
 import { PLACES, SETTINGS_PLACE, isCurrent, placeFor, type Place } from "./places";
 import { useIngestActivity } from "@/hooks/useTaskProgress";
 import { useUnreadCount } from "@/hooks/useFeed";
@@ -119,6 +120,7 @@ export function Rail({ panelOpen, onTogglePanel }: { panelOpen: boolean; onToggl
 
       <div className="flex-1" />
 
+      <LlmModeToggle />
       {tile(SETTINGS_PLACE)}
       <RailTool label={`Search (${isMac ? "⌘" : "Ctrl"}K)`} onClick={() => setPaletteOpen(true)}>
         <Search className="size-[18px]" />

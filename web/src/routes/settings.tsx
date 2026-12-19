@@ -6,14 +6,19 @@ import {
   MessageSquare,
   Minus,
   Plus,
+  RefreshCw,
   RotateCcw,
+  Server,
   SlidersHorizontal,
   X,
 } from "lucide-react";
 import { useSettings, useSettingsModels, useUpdateSettings } from "@/hooks/useSettings";
+import { useLlmStatus, useProbeLlm, useSetLlmMode } from "@/hooks/useLlmSource";
+import { describeSource } from "@/lib/llmSource";
 import type {
   AppSettings,
   ConcurrencyLimits,
+  LlmStatus,
   ModelOption,
   SettingItem,
   SettingsPatch,
@@ -35,6 +40,11 @@ import { cn } from "@/lib/utils";
 type SectionId = AppSettings["sections"][number]["id"];
 
 const SECTIONS: Record<SectionId, { title: string; sub: string; icon: typeof Brain }> = {
+  source: {
+    title: "Model source",
+    sub: "Local runs ingest and chat on your own machine's model. When it stops answering, the cloud takes over until it's back. The switch is also on the left rail, above Settings.",
+    icon: Server,
+  },
   thinking: {
     title: "Thinking",
     sub: "How hard the model reasons before it answers. Higher is slower: on Gemini Flash, each step at medium took about 4s longer than at low.",
@@ -63,6 +73,10 @@ const SECTIONS: Record<SectionId, { title: string; sub: string; icon: typeof Bra
 };
 
 const KNOBS: Record<string, { label: string; hint: string }> = {
+  local_cooldown_seconds: {
+    label: "Fallback time (s)",
+    hint: "How long to stay on the cloud after the local model stops answering. A background check every 30 s switches back sooner when it answers again.",
+  },
   summarize_thinking: {
     label: "Summaries",
     hint: "Writing an item's summary when it's added or re-summarised.",
@@ -113,6 +127,7 @@ export default function SettingsRoute() {
   const settings = useSettings();
   const models = useSettingsModels(!!settings.data && settings.data.provider === "litellm");
   const update = useUpdateSettings();
+  const llm = useLlmStatus();
 
   const save = (key: string, value: SettingsPatch[string]) => update.mutate({ [key]: value });
 
@@ -131,11 +146,13 @@ export default function SettingsRoute() {
           models can't be changed here right now.
         </Note>
       )}
+      {section.id === "source" && <SourcePanel status={llm.data} />}
       {section.id === "profiles" ? (
         <ProfilesEditor
           page={settings.data!}
           section={section}
           models={models.data?.available ? models.data.models : null}
+          localModel={llm.data?.local.configured ? llm.data.local.model : null}
           onSave={(patch) => update.mutate(patch)}
         />
       ) : (
@@ -199,6 +216,11 @@ export default function SettingsRoute() {
         </div>
       ) : (
         <div className="grid items-start gap-4 min-[1280px]:grid-cols-2 min-[1900px]:grid-cols-3">
+          {/* Model source spans the top: it decides which model everything
+              below applies to. */}
+          <div className="min-[1280px]:col-span-2 min-[1900px]:col-span-3">
+            {settings.data.sections.filter((s) => s.id === "source").map(renderSection)}
+          </div>
           {/* Thinking (the tall one) on its own; Chat + Models stack beside it at
               two columns, and become columns of their own at three. */}
           {settings.data.sections
@@ -206,7 +228,7 @@ export default function SettingsRoute() {
             .map(renderSection)}
           <div className="flex flex-col gap-4 min-[1900px]:contents">
             {settings.data.sections
-              .filter((s) => s.id !== "thinking")
+              .filter((s) => s.id !== "thinking" && s.id !== "source")
               .map(renderSection)}
           </div>
         </div>
@@ -467,11 +489,13 @@ function ProfilesEditor({
   page,
   section,
   models,
+  localModel,
   onSave,
 }: {
   page: AppSettings;
   section: AppSettings["sections"][number];
   models: ModelOption[] | null;
+  localModel: string | null | undefined;
   onSave: (patch: SettingsPatch) => void;
 }) {
   const knob = (key: string) => section.settings.find((s) => s.key === key);
@@ -489,7 +513,12 @@ function ProfilesEditor({
   const [pending, setPending] = useState<string[]>([]);
   const [adding, setAdding] = useState("");
   const names = [...new Set([...Object.keys(profiles), ...Object.keys(limits), ...pending])];
-  const addable = (models ?? []).filter((m) => !names.includes(m.id));
+  // The local model isn't one of the proxy's, but it takes a profile too.
+  const choices: ModelOption[] = [
+    ...(localModel ? [{ id: localModel, context_window: null }] : []),
+    ...(models ?? []).filter((m) => m.id !== localModel),
+  ];
+  const addable = choices.filter((m) => !names.includes(m.id));
   const overridden = [profilesItem, limitsItem].filter((i): i is SettingItem => !!i?.overridden);
 
   const setLevel = (model: string, task: string, level: string) => {
@@ -539,6 +568,7 @@ function ProfilesEditor({
         <div key={model} className="px-5 py-4">
           <div className="flex flex-wrap items-center gap-2">
             <p className="min-w-0 truncate font-mono text-[13.5px] font-medium text-fg">{model}</p>
+            {model === localModel && <Badge>local model</Badge>}
             {model === ingestModel && <Badge>ingest model</Badge>}
             {model === chatModel && <Badge>chat model</Badge>}
             <span className="flex-1" />
@@ -612,7 +642,7 @@ function ProfilesEditor({
           className="h-[38px] w-full min-w-0 rounded-[9px] border border-border bg-bg px-3 font-mono text-[13px] text-fg outline-none transition-colors hover:border-border-strong focus:border-ui-focus-border disabled:opacity-60 sm:w-72"
         >
           <option value="">
-            {!models
+            {!choices.length
               ? "Proxy models unavailable"
               : addable.length
                 ? "Pick a model…"
@@ -621,6 +651,7 @@ function ProfilesEditor({
           {addable.map((m) => (
             <option key={m.id} value={m.id}>
               {m.id}
+              {m.id === localModel ? " (local)" : ""}
             </option>
           ))}
         </select>
@@ -650,6 +681,99 @@ function ProfilesEditor({
           <span>from .env (MODEL_THINKING / MODEL_MAX_CONCURRENCY) · in use</span>
         )}
       </p>
+    </>
+  );
+}
+
+/**
+ * Local/Cloud for the Settings page (the rail has a one-click version): the
+ * mode, where calls go right now, and the local endpoint's last check.
+ */
+function SourcePanel({ status }: { status: LlmStatus | undefined }) {
+  const setMode = useSetLlmMode();
+  const probe = useProbeLlm();
+  if (!status) return <Skeleton className="m-5 h-16 rounded-[9px]" />;
+  const { local } = status;
+  const checked = local.last_checked
+    ? new Date(local.last_checked).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : null;
+
+  return (
+    <>
+      {!local.configured && (
+        <Note>
+          No local model is configured. Set LOCAL_LLM_BASE_URL and LOCAL_LLM_MODEL in .env to use
+          one.
+        </Note>
+      )}
+      <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:gap-6">
+        <div className="min-w-0 flex-1">
+          <p id="knob-llm_mode" className="text-[14px] font-medium text-fg">
+            Use
+          </p>
+          <p className="mt-0.5 flex items-start gap-2 text-[13px] leading-5 text-fg-muted">
+            <span
+              aria-hidden
+              className={cn(
+                "mt-[7px] size-2 shrink-0 rounded-full",
+                status.active === "local"
+                  ? "bg-success"
+                  : status.active === "fallback"
+                    ? "bg-fail"
+                    : "bg-fg-subtle",
+              )}
+            />
+            <span role="status">{describeSource(status)}</span>
+          </p>
+        </div>
+        <div
+          role="radiogroup"
+          aria-labelledby="knob-llm_mode"
+          className="inline-flex shrink-0 self-start rounded-[9px] border border-border bg-bg p-[3px] sm:self-auto"
+        >
+          {(["cloud", "local"] as const).map((mode) => {
+            const on = status.mode === mode;
+            return (
+              <button
+                key={mode}
+                role="radio"
+                aria-checked={on}
+                disabled={(mode === "local" && !local.configured) || setMode.isPending}
+                onClick={() => !on && setMode.mutate(mode)}
+                className={cn(
+                  "h-[30px] rounded-[7px] px-3.5 text-[13px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                  on ? "bg-surface-2 text-fg shadow-sm" : "text-fg-muted hover:text-fg",
+                )}
+              >
+                {mode === "cloud" ? "Cloud" : "Local"}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      {local.configured && (
+        <div className="flex flex-col gap-2 px-5 py-3 sm:flex-row sm:items-center sm:gap-6">
+          <p className="flex min-w-0 flex-1 flex-wrap gap-x-2 gap-y-0.5 font-mono text-[11.5px] text-fg-subtle">
+            <span className="text-fg-muted">{local.model}</span>
+            <span className="break-all">· {local.base_url}</span>
+            {local.context_window ? <span>· {contextLabel(local.context_window).slice(3)}</span> : null}
+            <span className="whitespace-nowrap">
+              ·{" "}
+              {local.reachable === null
+                ? "not checked yet"
+                : `${local.reachable ? "reachable" : "unreachable"}${checked ? ` at ${checked}` : ""}`}
+            </span>
+            {local.error && <span className="basis-full break-words text-fail">{local.error}</span>}
+          </p>
+          <button
+            onClick={() => probe.mutate()}
+            disabled={probe.isPending}
+            className="inline-flex h-[32px] shrink-0 items-center justify-center gap-1.5 self-start rounded-[9px] border border-border px-3 text-[12.5px] text-fg transition-colors hover:border-border-strong disabled:opacity-50 sm:self-auto"
+          >
+            <RefreshCw className={cn("size-3.5", probe.isPending && "animate-spin")} /> Check now
+          </button>
+        </div>
+      )}
     </>
   );
 }

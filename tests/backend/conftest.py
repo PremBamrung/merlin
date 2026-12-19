@@ -41,6 +41,9 @@ os.environ["YOUTUBE_SEARCH_MIN_INTERVAL"] = "0"
 # Tests assume the code default provider, whatever the local .env picks (the
 # daily driver runs LiteLLM). LiteLLM tests opt in via monkeypatch.
 os.environ["LLM_PROVIDER"] = "openrouter"
+# No local LLM unless a test configures one (the .env may point at a real one).
+os.environ["LOCAL_LLM_BASE_URL"] = ""
+os.environ["LOCAL_LLM_MODEL"] = ""
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 

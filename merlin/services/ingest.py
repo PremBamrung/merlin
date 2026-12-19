@@ -133,7 +133,7 @@ def _record_ingest_usage(item_id: str, result) -> None:
     ):
         usage.record(
             surface="summarize",
-            provider=settings.llm_provider_name,
+            provider=usage.provider_for(result.llm_model),
             model=result.llm_model,
             input_tokens=result.summarize_input_tokens,
             output_tokens=result.summarize_output_tokens,
@@ -421,10 +421,11 @@ def resummarize(
         if summ_usage:
             from merlin.services import usage
 
+            summ_model = summ_usage.get("model") or tunables.get("ingest_model")
             usage.record(
                 surface="summarize",
-                provider=settings.llm_provider_name,
-                model=summ_usage.get("model") or tunables.get("ingest_model"),
+                provider=usage.provider_for(summ_model),
+                model=summ_model,
                 input_tokens=summ_usage.get("input_tokens"),
                 output_tokens=summ_usage.get("output_tokens"),
                 cache_read_tokens=summ_usage.get("cache_read_tokens"),

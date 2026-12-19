@@ -46,7 +46,7 @@ _STATE_KEY = "settings"
 class Tunable:
     key: str
     # "thinking" | "int" | "float" | "model" | "profiles" (model → task →
-    # level) | "limits" (model → max requests in flight)
+    # level) | "limits" (model → max requests in flight) | "mode" (cloud|local)
     kind: str
     default: Callable[[], Any]
     min: float | None = None
@@ -96,6 +96,18 @@ TUNABLES: dict[str, Tunable] = {
             "group_min_items", "int", lambda: settings.group_min_items, min=2, max=20
         ),
         Tunable("ingest_model", "model", lambda: settings.ingest_model_name),
+        # Local/Cloud: whether ingest + chat try the local LLM endpoint first
+        # (merlin.core.local_llm). Switched from the rail's toggle.
+        Tunable("llm_mode", "mode", lambda: "cloud"),
+        # Seconds on the cloud after the local endpoint fails (the probe ends it
+        # early when the endpoint answers again).
+        Tunable(
+            "local_cooldown_seconds",
+            "int",
+            lambda: settings.local_llm_cooldown_seconds,
+            min=30,
+            max=3600,
+        ),
         # Per-model thinking profiles and concurrency caps (MODEL_THINKING /
         # MODEL_MAX_CONCURRENCY). An override replaces the whole map.
         Tunable("model_thinking", "profiles", lambda: settings.model_thinking),
@@ -142,9 +154,19 @@ def _effective(saved: dict[str, Any], key: str) -> Any:
     return saved[key] if key in saved else default(key)
 
 
+def active_model(role: str, saved: dict[str, Any] | None = None) -> str:
+    """The model that runs `role` ("chat_model" | "ingest_model") right now:
+    the local model while Local mode is using it, else the saved/env alias."""
+    from merlin.core import local_llm  # local_llm reads tunables
+
+    if local_llm.use_local():
+        return local_llm.model_name()
+    return _effective(overrides() if saved is None else saved, role)
+
+
 def _active_profile(saved: dict[str, Any], task: str) -> tuple[str, dict]:
     """(model, its thinking profile) for the model that runs `task`."""
-    model = _effective(saved, "chat_model" if task in CHAT_TASKS else "ingest_model")
+    model = active_model("chat_model" if task in CHAT_TASKS else "ingest_model", saved)
     profiles = _effective(saved, "model_thinking") or {}
     profile = profiles.get(model) if isinstance(profiles, dict) else None
     return model, profile if isinstance(profile, dict) else {}
@@ -208,6 +230,11 @@ def validate(key: str, value: Any) -> Any:
         return _validate_profiles(key, value)
     if t.kind == "limits":
         return _validate_limits(key, value)
+    if t.kind == "mode":
+        mode = value.strip().lower() if isinstance(value, str) else None
+        if mode not in ("cloud", "local"):
+            raise ValueError(f"{key} must be cloud or local.")
+        return mode
     # model
     return _model_name(key, value)
 

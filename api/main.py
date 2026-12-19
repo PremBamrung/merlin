@@ -26,7 +26,7 @@ from merlin.core.logging import logger
 from merlin.core.telemetry import setup_tracing
 from merlin.knowledge_sources.registry import registry
 from merlin.rag.embeddings import get_embedder
-from merlin.services import app_settings
+from merlin.services import app_settings, llm_source
 from merlin.services.chat import thinking_supported
 
 from .errors import install_error_handlers, not_found
@@ -37,6 +37,7 @@ from .routers import (
     ingest,
     insights,
     items,
+    llm as llm_router,
     search,
     settings as settings_router,
     topics,
@@ -158,6 +159,10 @@ def create_app() -> FastAPI:
     # cooldown, a failed fetch), plus a quiet re-summarise for the viewers part.
     _start_comments_heal()
 
+    # Local/Cloud: while Local mode is on, check the local LLM every
+    # LOCAL_LLM_PROBE_INTERVAL seconds (no-op when none is configured).
+    llm_source.start_probe()
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_cors_origins(),
@@ -178,6 +183,7 @@ def create_app() -> FastAPI:
     app.include_router(insights.router)
     app.include_router(inbox.router)
     app.include_router(settings_router.router)
+    app.include_router(llm_router.router)
 
     @app.get("/api/health", response_model=HealthResponse, tags=["meta"])
     def health():
