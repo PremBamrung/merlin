@@ -71,3 +71,58 @@ def test_cancel_completed_task_returns_false(_migrate_temp_db):
     assert _wait_for_status(task_id, "completed") == "completed"
     # Nothing to cancel once it's terminal.
     assert q.cancel(task_id) is False
+
+
+def test_cancel_queued_task_is_immediate_and_never_runs(_migrate_temp_db):
+    q = TaskQueue(max_workers=1)
+    started = threading.Event()
+    release = threading.Event()
+    ran = threading.Event()
+
+    def blocker(task_id, report):
+        started.set()
+        release.wait(5)
+
+    q.submit_callable(blocker, task_type="test_job", input_data={})
+    assert started.wait(3)
+    waiting = q.submit_callable(
+        lambda task_id, report: ran.set(), task_type="test_job", input_data={}
+    )
+
+    try:
+        assert q.cancel(waiting) is True
+        # The only worker is still busy: no checkpoint was needed.
+        assert _status(waiting) == "cancelled"
+    finally:
+        release.set()
+    q._executor.shutdown(wait=True)
+    assert not ran.is_set()
+    assert _status(waiting) == "cancelled"
+    assert not q._running and not q._cancelled
+
+
+def test_cancel_task_no_worker_holds(_migrate_temp_db, make_task):
+    q = TaskQueue(max_workers=1)
+    for status in ("queued", "processing"):
+        task_id = make_task(status=status)
+        assert q.cancel(task_id) is True
+        assert _status(task_id) == "cancelled"
+
+
+def test_error_marking_task_processing_fails_it(_migrate_temp_db, monkeypatch):
+    # e.g. "database is locked" — used to leave the row queued forever.
+    def locked(session, task_id):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(BackgroundTaskRepository, "set_processing", locked)
+    q = TaskQueue(max_workers=1)
+
+    class Plugin:
+        source_type = "youtube"
+
+    ids = [
+        q.submit_callable(lambda *_: None, task_type="test_job", input_data={}),
+        q.submit_ingest(Plugin(), "url", {}, lambda *_: None),
+    ]
+    q._executor.shutdown(wait=True)
+    assert [_status(i) for i in ids] == ["failed", "failed"]

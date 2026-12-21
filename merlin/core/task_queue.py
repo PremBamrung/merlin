@@ -10,6 +10,7 @@ server restarts and is queryable via GET /api/tasks/{task_id}.
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import threading
 from typing import Callable
 import uuid
 
@@ -33,8 +34,13 @@ class TaskQueue:
         self._executor = ThreadPoolExecutor(
             max_workers=max_workers, thread_name_prefix="merlin"
         )
-        # task_ids the user has asked to cancel; checked at progress checkpoints.
+        # task_ids the user has asked to cancel; checked when a worker picks the
+        # task up and at progress checkpoints.
         self._cancelled: set[str] = set()
+        # task_ids a worker is running right now. The lock makes "cancelled
+        # before it started?" and "started?" one decision (see cancel/_claim).
+        self._running: set[str] = set()
+        self._lock = threading.Lock()
 
     # ------------------------------------------------------------------
     # Public API
@@ -145,19 +151,41 @@ class TaskQueue:
         return task_id
 
     def cancel(self, task_id: str) -> bool:
-        """Request cancellation of a queued/running task. Cooperative.
+        """Cancel a queued/running task.
 
-        Flags the id so the worker stops at its next `report()` checkpoint and
-        records the task as `cancelled`. Returns False if the task is unknown or
-        already terminal (completed/failed/cancelled). Work already in flight
-        between checkpoints (e.g. an LLM call) finishes before the stop takes.
+        A task no worker is running — still waiting for one, or orphaned (its
+        row says queued/processing but nothing here holds it) — is recorded as
+        `cancelled` right away, and skipped if a worker reaches it later. A
+        running one is cooperative: it stops at its next `report()` checkpoint,
+        so work already in flight (e.g. an LLM call) finishes first. Returns
+        False if the task is unknown or already terminal.
         """
         with SessionFactory() as s:
             task = BackgroundTaskRepository.get(s, task_id)
             if task is None or task.status in ("completed", "failed", "cancelled"):
                 return False
-        self._cancelled.add(task_id)
+        with self._lock:
+            self._cancelled.add(task_id)
+            running = task_id in self._running
+        if not running:
+            self._mark_cancelled(task_id)
         return True
+
+    def _claim(self, task_id: str) -> bool:
+        """Take a task for this worker; False if it was cancelled while queued."""
+        with self._lock:
+            if task_id not in self._cancelled:
+                self._running.add(task_id)
+                return True
+            self._cancelled.discard(task_id)
+        # Normally already recorded by cancel(); repeated in case that failed.
+        self._mark_cancelled(task_id)
+        return False
+
+    def _release(self, task_id: str) -> None:
+        with self._lock:
+            self._running.discard(task_id)
+            self._cancelled.discard(task_id)
 
     def _check_cancelled(self, task_id: str) -> None:
         """Raise TaskCancelled if the user has cancelled this task."""
@@ -170,6 +198,15 @@ class TaskQueue:
             BackgroundTaskRepository.set_cancelled(s, task_id)
             s.commit()
 
+    def _mark_failed(self, task_id: str, exc: Exception) -> None:
+        try:
+            with SessionFactory() as s:
+                BackgroundTaskRepository.set_failed(s, task_id, str(exc))
+                s.commit()
+        except Exception:
+            # Nobody reads the worker's future, so log it or it is lost.
+            logger.exception(f"Could not record the failure of task {task_id}")
+
     # ------------------------------------------------------------------
     # Worker (runs in thread pool)
     # ------------------------------------------------------------------
@@ -180,12 +217,17 @@ class TaskQueue:
         work: Callable[[str, Callable[[int, str], None]], None],
         task_type: str = "",
     ) -> None:
-        # The root span opens here, in the worker: tracing context does not
-        # cross into pool threads, and the job outlives the request anyway.
-        with telemetry.root_span(
-            "ingest.task", {"task_id": task_id, "task_type": task_type}
-        ) as span:
-            self._callable_body(span, task_id, work)
+        if not self._claim(task_id):
+            return
+        try:
+            # The root span opens here, in the worker: tracing context does not
+            # cross into pool threads, and the job outlives the request anyway.
+            with telemetry.root_span(
+                "ingest.task", {"task_id": task_id, "task_type": task_type}
+            ) as span:
+                self._callable_body(span, task_id, work)
+        finally:
+            self._release(task_id)
 
     def _callable_body(
         self,
@@ -206,11 +248,10 @@ class TaskQueue:
             except Exception as e:
                 logger.warning(f"Progress update failed for {task_id}: {e}")
 
-        with SessionFactory() as s:
-            BackgroundTaskRepository.set_processing(s, task_id)
-            s.commit()
-
         try:
+            with SessionFactory() as s:
+                BackgroundTaskRepository.set_processing(s, task_id)
+                s.commit()
             self._check_cancelled(task_id)
             work(task_id, report)
             logger.info(f"Task {task_id} completed successfully")
@@ -221,11 +262,7 @@ class TaskQueue:
         except Exception as exc:
             logger.exception(f"Task {task_id} failed: {exc}")
             telemetry.set_outcome(span, "failed", exc)
-            with SessionFactory() as s:
-                BackgroundTaskRepository.set_failed(s, task_id, str(exc))
-                s.commit()
-        finally:
-            self._cancelled.discard(task_id)
+            self._mark_failed(task_id, exc)
 
     def _run_ingest(
         self,
@@ -235,17 +272,24 @@ class TaskQueue:
         options: dict,
         on_complete: Callable,
     ) -> None:
-        # Root span opened in the worker thread (see _run_callable).
-        with telemetry.root_span(
-            "ingest.task",
-            {
-                "task_id": task_id,
-                "task_type": f"ingest_{plugin.source_type}",
-                "source_type": plugin.source_type,
-                "raw_input": raw_input,
-            },
-        ) as span:
-            self._ingest_body(span, task_id, plugin, raw_input, options, on_complete)
+        if not self._claim(task_id):
+            return
+        try:
+            # Root span opened in the worker thread (see _run_callable).
+            with telemetry.root_span(
+                "ingest.task",
+                {
+                    "task_id": task_id,
+                    "task_type": f"ingest_{plugin.source_type}",
+                    "source_type": plugin.source_type,
+                    "raw_input": raw_input,
+                },
+            ) as span:
+                self._ingest_body(
+                    span, task_id, plugin, raw_input, options, on_complete
+                )
+        finally:
+            self._release(task_id)
 
     def _ingest_body(
         self,
@@ -277,12 +321,12 @@ class TaskQueue:
             except Exception as e:
                 logger.warning(f"Title update failed for {task_id}: {e}")
 
-        # Mark as processing
-        with SessionFactory() as s:
-            BackgroundTaskRepository.set_processing(s, task_id)
-            s.commit()
-
         try:
+            # Inside the try: a locked database here must fail the task, not
+            # leave its row queued forever.
+            with SessionFactory() as s:
+                BackgroundTaskRepository.set_processing(s, task_id)
+                s.commit()
             self._check_cancelled(task_id)
             request = IngestRequest(
                 raw_input=raw_input,
@@ -304,11 +348,7 @@ class TaskQueue:
         except Exception as exc:
             logger.exception(f"Task {task_id} failed: {exc}")
             telemetry.set_outcome(span, "failed", exc)
-            with SessionFactory() as s:
-                BackgroundTaskRepository.set_failed(s, task_id, str(exc))
-                s.commit()
-        finally:
-            self._cancelled.discard(task_id)
+            self._mark_failed(task_id, exc)
 
 
 # Module-level singleton — imported by the API routers
