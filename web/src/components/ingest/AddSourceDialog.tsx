@@ -15,6 +15,8 @@ import { useYouTubeSearch } from "@/hooks/useYouTubeSearch";
 import { ApiError } from "@/lib/api/client";
 import { youtubeId } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { DEFAULT_YOUTUBE_PARAMS, hasYouTubeFilters } from "@/lib/youtubeFilters";
+import { YouTubeFilters } from "./YouTubeFilters";
 import { YouTubeResults, YouTubeResultsSkeleton } from "./YouTubeResults";
 
 const COMMON_LANGS = ["en", "fr", "es", "de", "it", "pt", "ja", "ko", "zh", "ru"];
@@ -26,7 +28,8 @@ const isLink = (s: string) => !!youtubeId(s) || /^https?:\/\//i.test(s.trim());
  * Add source: one field for a YouTube link **or** a topic.
  * - A link → **Summarize**, one step (as before).
  * - A topic → **Search** YouTube; tick results → **Ingest N** (one ingest per
- *   pick, one summary toast). Searches run on submit only — never per keystroke.
+ *   pick, one summary toast). Searches run on submit only — never per keystroke —
+ *   except that changing a filter re-runs the current search.
  * A non-link prefill (the ⌘K "Search YouTube" row) starts searching on open.
  */
 export function AddSourceDialog() {
@@ -37,12 +40,13 @@ export function AddSourceDialog() {
   const [text, setText] = useState("");
   // The submitted search; "" = no search yet (the query stays disabled).
   const [query, setQuery] = useState("");
+  const [params, setParams] = useState(DEFAULT_YOUTUBE_PARAMS);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [langs, setLangs] = useState<string[]>(["en", "fr"]);
   const [advanced, setAdvanced] = useState(false);
   const ingest = useIngestYouTube();
   const ingestMany = useIngestMany();
-  const search = useYouTubeSearch(query);
+  const search = useYouTubeSearch(query, params);
 
   // Reset form whenever the dialog (re)opens, seeding the field from any
   // prefill — and searching it straight away when it's a topic, not a link.
@@ -53,6 +57,7 @@ export function AddSourceDialog() {
     if (open) {
       setText(prefill);
       setQuery(prefill.trim() && !isLink(prefill) ? prefill.trim() : "");
+      setParams(DEFAULT_YOUTUBE_PARAMS);
       setPicked(new Set());
       setLangs(["en", "fr"]);
       setAdvanced(false);
@@ -94,6 +99,13 @@ export function AddSourceDialog() {
     ingestMany.reset();
     if (t === query) search.refetch();
     else setQuery(t);
+  };
+
+  // The query key includes the filters, so this re-runs a submitted search.
+  const changeParams = (next: typeof params) => {
+    setParams(next);
+    setPicked(new Set());
+    ingestMany.reset();
   };
 
   const submit = () => {
@@ -153,6 +165,10 @@ export function AddSourceDialog() {
               placeholder="https://youtu.be/…  or  sourdough starter"
             />
           </div>
+
+          {t && !link && (
+            <YouTubeFilters value={params} onChange={changeParams} disabled={busy} />
+          )}
 
           <div>
             <button
@@ -219,9 +235,23 @@ export function AddSourceDialog() {
                     disabled={busy}
                   />
                 ) : (
-                  <p className="py-6 text-center text-[13px] text-fg-subtle">
-                    No videos found for “{query}”.
-                  </p>
+                  <div className="space-y-2 py-6 text-center text-[13px] text-fg-subtle">
+                    <p>
+                      No videos found for “{query}”
+                      {hasYouTubeFilters(params) && " with these filters"}.
+                    </p>
+                    {hasYouTubeFilters(params) && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          changeParams({ ...DEFAULT_YOUTUBE_PARAMS, limit: params.limit })
+                        }
+                      >
+                        Clear filters
+                      </Button>
+                    )}
+                  </div>
                 )}
               </div>
             </section>

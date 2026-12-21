@@ -3,13 +3,13 @@ import { Link, useNavigate } from "react-router-dom";
 import { ArrowUpRight, Check, Loader2 } from "lucide-react";
 import type { YouTubeSearchResult } from "@/lib/api/endpoints";
 import { useItemHref } from "@/hooks/useItemHref";
-import { compactNumber, formatDuration } from "@/lib/format";
+import { approxAge, compactNumber, formatDuration } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /**
- * A pick-list of YouTube search results: thumbnail, title, channel, views, and
- * a checkbox. Used by the Add source dialog (and, later, the chat agent's
- * search card), so it holds no fetching or ingest logic — the parent owns the
+ * A pick-list of YouTube search results: thumbnail, title, channel, views, rough
+ * age, and a checkbox. Used by the Add source dialog and the chat agent's
+ * search card, so it holds no fetching or ingest logic — the parent owns the
  * picked set and what "Ingest" does with it.
  *
  * Rows that can't be picked say why instead of showing a checkbox:
@@ -159,7 +159,11 @@ function Body({
 }) {
   const duration = formatDuration(r.duration);
   const views = compactNumber(r.view_count);
-  const meta = [r.channel?.trim(), views && `${views} views`].filter(Boolean).join(" · ");
+  const channel = r.channel?.trim();
+  // On phones the channel gets its own line; beside these it shrank to "M…".
+  const facts = [views && `${views} views`, approxAge(r.published_approx)]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <>
       <span className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-md bg-surface sm:w-28">
@@ -184,8 +188,14 @@ function Body({
         >
           {r.title}
         </span>
-        <span className="mt-0.5 block truncate font-mono text-[11px] leading-4 text-fg-subtle">
-          {meta}
+        <span className="mt-0.5 flex flex-col font-mono text-[11px] leading-4 text-fg-subtle sm:flex-row">
+          {channel && <span className="min-w-0 truncate">{channel}</span>}
+          {facts && (
+            <span className="shrink-0 whitespace-pre">
+              {channel && <span className="hidden sm:inline"> · </span>}
+              {facts}
+            </span>
+          )}
         </span>
         {children && (
           <span className="mt-0.5 block font-mono text-[11px] leading-4">{children}</span>

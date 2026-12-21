@@ -1,5 +1,5 @@
 import { client } from "./client";
-import type { components } from "./schema";
+import type { components, paths } from "./schema";
 
 // Chat types live with the chat hook (the chat path speaks the Vercel AI SDK
 // protocol, not the generated OpenAPI client).
@@ -184,8 +184,13 @@ export const ingestYouTube = (body: components["schemas"]["IngestYouTubeRequest"
 export type YouTubeSearchResult = components["schemas"]["YouTubeSearchResult"];
 export type YouTubeSearchResponse = components["schemas"]["YouTubeSearchResponse"];
 
-export const searchYouTube = (q: string, limit = 10) =>
-  client.get<YouTubeSearchResponse>("/api/youtube/search", { q, limit });
+export type YouTubeSearchParams = Omit<
+  Required<NonNullable<paths["/api/youtube/search"]["get"]["parameters"]["query"]>>,
+  "q"
+>;
+
+export const searchYouTube = (q: string, params: YouTubeSearchParams) =>
+  client.get<YouTubeSearchResponse>("/api/youtube/search", { q, ...params });
 
 export const resummarize = (
   id: string,

@@ -2269,6 +2269,8 @@ export interface components {
             duration?: number | null;
             /** View Count */
             view_count?: number | null;
+            /** Published Approx */
+            published_approx?: string | null;
             /** Thumbnail Url */
             thumbnail_url: string;
             /** Item Id */
@@ -2864,6 +2866,9 @@ export interface operations {
             query?: {
                 q?: string;
                 limit?: number;
+                uploaded?: "any" | "week" | "month" | "year";
+                duration?: "any" | "short" | "medium" | "long";
+                sort?: "relevance" | "views";
             };
             header?: never;
             path?: never;

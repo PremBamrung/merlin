@@ -1,4 +1,4 @@
-import type { FeedFilter, ItemQuery } from "./api/endpoints";
+import type { FeedFilter, ItemQuery, YouTubeSearchParams } from "./api/endpoints";
 
 const hasFeedFilter = (f?: FeedFilter) => !!(f?.topics?.length || f?.tags?.length);
 
@@ -19,8 +19,10 @@ export const keys = {
   inbox: () => ["inbox"] as const,
   // YouTube topic search. Results carry in-library / ingesting badges, so an
   // ingest invalidates the bare ["youtube-search"] prefix.
-  youtubeSearch: (q?: string) =>
-    q === undefined ? (["youtube-search"] as const) : (["youtube-search", q] as const),
+  youtubeSearch: (q?: string, params?: YouTubeSearchParams) =>
+    q === undefined
+      ? (["youtube-search"] as const)
+      : (["youtube-search", q, params] as const),
   // The Feed queue is its own key (NOT keys.items) so marking-read never
   // invalidates/refetches it mid-session — cards stay put for swipe-back.
   // Filter-aware: switching topic/tag filter yields a new key (fresh queue),

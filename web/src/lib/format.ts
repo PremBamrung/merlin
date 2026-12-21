@@ -103,6 +103,22 @@ export function relDate(iso: string | null | undefined): string {
   return dt.toLocaleDateString("en-US", opts);
 }
 
+/** Age from a coarse date (YouTube search's `published_approx`): "today",
+ * "3 days ago", "~2 months ago", "~3 years ago". Never a calendar date — the
+ * source is only as precise as the unit shown. */
+export function approxAge(iso: string | null | undefined): string {
+  const ms = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(ms)) return "";
+  const days = Math.floor((Date.now() - ms) / 86_400_000);
+  if (days < 1) return "today";
+  const ago = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+  if (days < 7) return ago(days, "day");
+  if (days < 30) return `~${ago(Math.round(days / 7), "week")}`;
+  const months = Math.round(days / 30.44);
+  if (months < 12) return `~${ago(months, "month")}`;
+  return `~${ago(Math.round(days / 365.25), "year")}`;
+}
+
 /** Clock time for a chat message: "2:34 PM" today, "Jun 11, 2:34 PM" otherwise.
  * Accepts an epoch-ms number (how chat timestamps are stored). */
 export function msgTime(ms: number | null | undefined): string {
