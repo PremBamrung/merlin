@@ -4,6 +4,7 @@ the plugin imports)."""
 
 from __future__ import annotations
 
+from urllib.parse import parse_qs, urlsplit
 import uuid
 
 import pytest
@@ -22,20 +23,23 @@ def _entry(video_id, **over):
         "duration": 600,
         "view_count": 1234,
         "live_status": None,
+        "timestamp": 1782086400,  # 2026-06-22 UTC
     }
     entry.update(over)
     return entry
 
 
 class _FakeYDL:
-    """Stands in for yt_dlp.YoutubeDL; records the search string it got."""
+    """Stands in for yt_dlp.YoutubeDL; records the URLs and options it got."""
 
     entries: list = []
     error: Exception | None = None
     calls: list[str] = []
+    opts_seen: list[dict] = []
 
     def __init__(self, opts):
         self.opts = opts
+        type(self).opts_seen.append(opts)
 
     def __enter__(self):
         return self
@@ -55,8 +59,18 @@ def fake_ydl(monkeypatch):
     _FakeYDL.entries = []
     _FakeYDL.error = None
     _FakeYDL.calls = []
+    _FakeYDL.opts_seen = []
     monkeypatch.setattr(yt_plugin_search.yt_dlp, "YoutubeDL", _FakeYDL)
     return _FakeYDL
+
+
+def _params(url):
+    """The search text and filter code of a results-page URL."""
+    qs = parse_qs(urlsplit(url).query)
+    return qs["search_query"][0], qs["sp"][0]
+
+
+VIDEOS_ONLY = "EgIQAQ=="  # YouTube's own code for Type: Video, nothing else
 
 
 def test_empty_query_skips_youtube(client, fake_ydl):
@@ -81,13 +95,15 @@ def test_results_keep_youtube_order_and_shape(client, fake_ydl):
         "channel": "Some Channel",
         "duration": 600,
         "view_count": 1234,
+        "published_approx": "2026-06-22",
         "thumbnail_url": "https://i.ytimg.com/vi/aaaaaaaaaaa/mqdefault.jpg",
         "item_id": None,
         "task_id": None,
     }
     assert second["channel"] == "Uploader"
     # Over-fetches so filtering still fills a page of 10.
-    assert fake_ydl.calls == ["ytsearch15:espresso"]
+    assert [_params(u) for u in fake_ydl.calls] == [("espresso", VIDEOS_ONLY)]
+    assert fake_ydl.opts_seen[0]["playlistend"] == 20
 
 
 def test_live_shorts_and_non_videos_are_dropped(client, fake_ydl):
@@ -115,11 +131,50 @@ def test_limit_cuts_after_filtering(client, fake_ydl):
         "vid00000001",
         "vid00000002",
     ]
-    assert fake_ydl.calls == ["ytsearch8:x"]
+    assert fake_ydl.opts_seen[0]["playlistend"] == 13
     assert (
         client.get("/api/youtube/search", params={"q": "x", "limit": 50}).status_code
         == 422
     )
+
+
+@pytest.mark.parametrize(
+    ("filters", "sp"),
+    [
+        # Codes checked against live YouTube on 2026-12-21.
+        ({}, VIDEOS_ONLY),
+        ({"uploaded": "week"}, "EgQIAxAB"),
+        ({"uploaded": "month"}, "EgQIBBAB"),
+        ({"uploaded": "year"}, "EgQIBRAB"),
+        ({"duration": "short"}, "EgQQARgB"),
+        ({"duration": "medium"}, "EgQQARgD"),
+        ({"duration": "long"}, "EgQQARgC"),
+        ({"sort": "views"}, "CAMSAhAB"),
+        (
+            {"uploaded": "year", "duration": "long", "sort": "views"},
+            "CAMSBggFEAEYAg==",
+        ),
+    ],
+)
+def test_filters_become_youtubes_codes(client, fake_ydl, filters, sp):
+    resp = client.get("/api/youtube/search", params={"q": "c++ & go", **filters})
+    assert resp.status_code == 200
+    assert [_params(u) for u in fake_ydl.calls] == [("c++ & go", sp)]
+
+
+@pytest.mark.parametrize(
+    "bad", [{"uploaded": "today"}, {"duration": "10"}, {"sort": "newest"}]
+)
+def test_unknown_filter_values_are_rejected(client, fake_ydl, bad):
+    resp = client.get("/api/youtube/search", params={"q": "x", **bad})
+    assert resp.status_code == 422
+    assert fake_ydl.calls == []
+
+
+def test_missing_publish_date_is_null(client, fake_ydl):
+    fake_ydl.entries = [_entry("nodate00000", timestamp=None)]
+    body = client.get("/api/youtube/search", params={"q": "x"}).json()
+    assert body["results"][0]["published_approx"] is None
 
 
 def test_results_are_marked_against_the_library(client, fake_ydl, make_item):
@@ -196,6 +251,7 @@ def test_search_youtube_tool_returns_compact_results(fake_ydl, make_item):
                 "channel": "Some Channel",
                 "duration": 600,
                 "view_count": 1234,
+                "published_approx": "2026-06-22",
                 "item_id": have,
                 "task_id": None,
             },
@@ -205,6 +261,7 @@ def test_search_youtube_tool_returns_compact_results(fake_ydl, make_item):
                 "channel": "Some Channel",
                 "duration": 600,
                 "view_count": 1234,
+                "published_approx": "2026-06-22",
                 "item_id": None,
                 "task_id": None,
             },
@@ -212,7 +269,7 @@ def test_search_youtube_tool_returns_compact_results(fake_ydl, make_item):
     }
     # Nothing is cited: YouTube results aren't library sources.
     assert ctx.deps.cited == {}
-    assert fake_ydl.calls == ["ytsearch15:espresso"]
+    assert [_params(u) for u in fake_ydl.calls] == [("espresso", VIDEOS_ONLY)]
 
 
 def test_search_youtube_tool_never_raises(fake_ydl):
@@ -223,6 +280,22 @@ def test_search_youtube_tool_never_raises(fake_ydl):
     out = search_youtube(_Ctx(), "x")  # type: ignore[arg-type]
     assert out.startswith("search_youtube failed")
     assert "429" in out
+
+
+def test_search_youtube_tool_passes_filters(fake_ydl):
+    from merlin.rag.agent import search_youtube
+
+    fake_ydl.entries = [_entry(f"vid{i:08d}") for i in range(5)]
+    filters = {"uploaded": "year", "duration": "long", "sort": "views"}
+    out = search_youtube(_Ctx(), "x", limit=2, **filters)  # type: ignore[arg-type]
+    assert len(out["results"]) == 2
+    assert [_params(u) for u in fake_ydl.calls] == [("x", "CAMSBggFEAEYAg==")]
+
+    # An empty filtered search tells the model what to loosen.
+    fake_ydl.entries = []
+    out = search_youtube(_Ctx(), "x", **filters)  # type: ignore[arg-type]
+    assert "uploaded=year" in out
+    assert "fewer filters" in out
 
 
 def test_chat_streams_youtube_results_as_tool_output(client, monkeypatch, fake_ydl):
@@ -276,6 +349,7 @@ def test_chat_streams_youtube_results_as_tool_output(client, monkeypatch, fake_y
                     "channel": "Some Channel",
                     "duration": 600,
                     "view_count": 1234,
+                    "published_approx": "2026-06-22",
                     "item_id": None,
                     "task_id": None,
                 }

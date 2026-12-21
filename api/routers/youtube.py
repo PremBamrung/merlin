@@ -21,8 +21,13 @@ router = APIRouter(prefix="/api", tags=["youtube"])
 def search_youtube(
     q: str = "",
     limit: int = Query(default=yt_search.DEFAULT_LIMIT, ge=1, le=yt_search.MAX_RESULTS),
+    uploaded: yt_search.Uploaded = "any",
+    duration: yt_search.Duration = "any",
+    sort: yt_search.Sort = "relevance",
 ):
     try:
-        return yt_search.search(q, limit=limit)
+        return yt_search.search(
+            q, limit=limit, uploaded=uploaded, duration=duration, sort=sort
+        )
     except yt_search.YouTubeSearchError as e:
         raise APIError(502, "upstream_error", str(e)) from e

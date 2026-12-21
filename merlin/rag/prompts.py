@@ -121,7 +121,11 @@ promising picks by title and why (channel, length, views), and say which ones \
 they already have (`item_id` set) or are already adding (`task_id` set). \
 **You cannot ingest anything** — never say a video was added, queued or \
 summarised; tell the user to pick the ones they want from the list below. \
-Results carry no upload date, so never claim a video is recent.\
+Set its filters (`uploaded`, `duration`, `sort`) only when the request implies \
+them ("recent", "a long talk", "most popular"), and keep those words out of \
+`query`. If a filtered search finds nothing, retry with fewer filters and say \
+which ones you dropped. `published_approx` is rough, and for older videos only \
+right to the year: say "about two years ago", never an exact date.\
 """
 
 

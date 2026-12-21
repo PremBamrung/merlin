@@ -19,6 +19,9 @@ from merlin.db.engine import SessionFactory
 from merlin.db.models import KnowledgeItem
 from merlin.knowledge_sources.plugins.youtube.search import (
     MAX_RESULTS,
+    Duration,
+    Sort,
+    Uploaded,
     YouTubeSearchError,
     search_videos,
 )
@@ -26,10 +29,25 @@ from merlin.services.ingest import inflight_youtube_tasks
 
 DEFAULT_LIMIT = 10
 
-__all__ = ["DEFAULT_LIMIT", "MAX_RESULTS", "YouTubeSearchError", "search"]
+__all__ = [
+    "DEFAULT_LIMIT",
+    "MAX_RESULTS",
+    "Duration",
+    "Sort",
+    "Uploaded",
+    "YouTubeSearchError",
+    "search",
+]
 
 
-def search(query: str, limit: int = DEFAULT_LIMIT) -> dict:
+def search(
+    query: str,
+    limit: int = DEFAULT_LIMIT,
+    *,
+    uploaded: Uploaded = "any",
+    duration: Duration = "any",
+    sort: Sort = "relevance",
+) -> dict:
     """``{"query", "results": [video + item_id/task_id]}`` in YouTube's order.
 
     Raises YouTubeSearchError when YouTube can't be searched.
@@ -37,7 +55,13 @@ def search(query: str, limit: int = DEFAULT_LIMIT) -> dict:
     q = (query or "").strip()
     if not q:
         return {"query": q, "results": []}
-    videos = search_videos(q, limit=max(1, min(limit, MAX_RESULTS)))
+    videos = search_videos(
+        q,
+        limit=max(1, min(limit, MAX_RESULTS)),
+        uploaded=uploaded,
+        duration=duration,
+        sort=sort,
+    )
     ids = [v["video_id"] for v in videos]
     with SessionFactory() as session:
         in_library = dict(

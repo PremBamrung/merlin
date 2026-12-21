@@ -743,22 +743,42 @@ def web_search(ctx: RunContext[ChatDeps], query: str) -> str:
 
 
 @agent.tool
-def search_youtube(ctx: RunContext[ChatDeps], query: str) -> dict | str:
+def search_youtube(
+    ctx: RunContext[ChatDeps],
+    query: str,
+    uploaded: youtube_search.Uploaded = "any",
+    duration: youtube_search.Duration = "any",
+    sort: youtube_search.Sort = "relevance",
+    limit: int = youtube_search.DEFAULT_LIMIT,
+) -> dict | str:
     """Search YouTube for videos the user could add to their library.
 
     Only for requests to find, discover or add new videos — never to answer a
-    question. Returns up to 10 videos in YouTube's order; `item_id` marks one
-    already in the library, `task_id` one already being ingested. The user picks
-    what to ingest from a list shown under your answer — you cannot ingest.
+    question. Returns up to `limit` videos (default 10, max 20) in YouTube's
+    order; `item_id` marks one already in the library, `task_id` one already
+    being ingested, and `published_approx` is a rough publish date. The user
+    picks what to ingest from a list shown under your answer — you cannot ingest.
+
+    Filters, all off by default: `uploaded` within the last "week", "month" or
+    "year"; `duration` "short" (under 4 minutes), "medium" (4–20) or "long"
+    (over 20); `sort` by "views" for the most watched. There is no newest-first
+    sort: use `uploaded` for recent videos.
     """
     if _over_budget(ctx):
         return _BUDGET_REFUSAL
     try:
-        found = youtube_search.search(query)
+        found = youtube_search.search(
+            query, limit=limit, uploaded=uploaded, duration=duration, sort=sort
+        )
     except Exception as exc:  # never crash the run (YouTubeSearchError included)
         logger.warning("search_youtube failed", exc_info=True)
         return f"search_youtube failed: {exc}"
     if not found["results"]:
+        if (uploaded, duration, sort) != ("any", "any", "relevance"):
+            return (
+                f"No YouTube videos found for {query!r} with uploaded={uploaded}, "
+                f"duration={duration}, sort={sort}. Try again with fewer filters."
+            )
         return f"No YouTube videos found for {query!r}."
     keep = (
         "video_id",
@@ -766,6 +786,7 @@ def search_youtube(ctx: RunContext[ChatDeps], query: str) -> dict | str:
         "channel",
         "duration",
         "view_count",
+        "published_approx",
         "item_id",
         "task_id",
     )

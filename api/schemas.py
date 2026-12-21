@@ -319,6 +319,9 @@ class YouTubeSearchResult(BaseModel):
     channel: str | None = None
     duration: int | None = None  # seconds
     view_count: int | None = None
+    # YYYY-MM-DD worked back from YouTube's "3 months ago": coarse, and only
+    # right to the year for older videos.
+    published_approx: str | None = None
     thumbnail_url: str
     # Already in the library (open it instead of ingesting) …
     item_id: str | None = None
