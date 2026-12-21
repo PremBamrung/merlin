@@ -32,6 +32,17 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
     cursor.close()
 
 
+# When a COMMIT fails ("database is locked"), SQLite keeps the transaction open
+# and SQLAlchemy returns the connection to the pool without rolling it back. The
+# next session to use it would then commit the failed write along with its own —
+# e.g. a submit that errored coming back as a queued task nobody runs.
+@event.listens_for(engine, "checkin")
+def rollback_unfinished_transaction(dbapi_connection, connection_record):
+    # None when the connection was invalidated.
+    if dbapi_connection is not None and dbapi_connection.in_transaction:
+        dbapi_connection.rollback()
+
+
 SessionFactory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
