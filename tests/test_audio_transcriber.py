@@ -406,3 +406,51 @@ def test_transcribe_video_reports_each_step():
         (40, "Re-encoding audio…"),
         (42, "Transcribing audio…"),
     ]
+
+
+_MODULE = "merlin.knowledge_sources.plugins.youtube.audio_transcriber"
+
+
+def test_413_keeps_groqs_reason_and_retries_in_chunks(tmp_path):
+    import groq
+    import httpx
+
+    audio = tmp_path / "speech.ogg"
+    audio.write_bytes(b"x")
+    response = httpx.Response(413, request=httpx.Request("POST", "https://groq.test"))
+    client = MagicMock()
+    client.audio.transcriptions.create.side_effect = groq.APIStatusError(
+        "the real reason", response=response, body=None
+    )
+    chunked = (True, [{"start": 0, "duration": 1, "text": "hi"}], None, "en")
+    with (
+        patch(f"{_MODULE}.GROQ_API_KEY", "k"),
+        patch(f"{_MODULE}._groq_client", return_value=client),
+        patch.object(
+            AudioTranscriber, "_transcribe_chunked", return_value=chunked
+        ) as retry,
+    ):
+        _, _, err = AudioTranscriber._post_audio(str(audio))
+        result = AudioTranscriber.transcribe_audio(str(audio))
+
+    assert "the real reason" in err
+    assert result == chunked
+    retry.assert_called_once()
+
+
+def test_upload_limit_is_decimal_megabytes(tmp_path):
+    # 24.5 million bytes is under 24 MiB but over the 24 MB limit.
+    audio = tmp_path / "speech.ogg"
+    with open(audio, "wb") as f:
+        f.truncate(24_500_000)
+    with (
+        patch(f"{_MODULE}.GROQ_API_KEY", "k"),
+        patch(f"{_MODULE}.settings.groq_max_upload_mb", 24.0),
+        patch.object(AudioTranscriber, "_post_audio") as whole,
+        patch.object(
+            AudioTranscriber, "_transcribe_chunked", return_value=(True, [], None, None)
+        ) as chunked,
+    ):
+        AudioTranscriber.transcribe_audio(str(audio))
+    chunked.assert_called_once()
+    whole.assert_not_called()

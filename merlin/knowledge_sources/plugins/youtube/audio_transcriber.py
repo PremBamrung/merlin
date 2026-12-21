@@ -23,6 +23,9 @@ GROQ_MODEL = "whisper-large-v3-turbo"
 # backoff (honouring Retry-After) up to _GROQ_MAX_RETRIES times.
 _GROQ_TIMEOUT_SECONDS = 300.0
 _GROQ_MAX_RETRIES = 3
+# Starts the error for an HTTP 413. Groq's own reason follows it: a 413 has been
+# seen on a 1.9 MB file, so it doesn't always mean the upload cap.
+_TOO_LARGE = "Groq rejected the audio as too large (HTTP 413"
 # Chunks of one oversized file transcribed at once — small, to stay inside
 # Groq's free-tier requests-per-minute.
 _CHUNK_CONCURRENCY = 3
@@ -223,10 +226,8 @@ class AudioTranscriber:
             )
         except groq.APIStatusError as e:
             if e.status_code == 413:
-                error_msg = (
-                    "Audio too large for Groq transcription (HTTP 413). Lower "
-                    "settings.groq_max_upload_mb or shorten the video."
-                )
+                size_mb = len(payload[1]) / 1_000_000
+                error_msg = f"{_TOO_LARGE}, {size_mb:.1f} MB): {e.message}"
             else:
                 error_msg = f"Groq API error: {e.status_code} - {e.message}"
             logger.error(error_msg)
@@ -341,7 +342,8 @@ class AudioTranscriber:
         """Transcribes audio file using Groq Whisper API with verbose_json format.
 
         Files larger than `settings.groq_max_upload_mb` are split into chunks
-        and transcribed separately (Groq rejects oversized uploads with 413).
+        and transcribed separately (Groq rejects oversized uploads with 413);
+        a smaller file that gets a 413 anyway is retried that way once.
 
         Whisper auto-detects the spoken language (no language is forced); the
         detected language is returned so the caller can summarise accordingly
@@ -371,10 +373,10 @@ class AudioTranscriber:
             logger.error(error_msg)
             return False, None, error_msg, None
 
-        max_bytes = int(settings.groq_max_upload_mb * 1024 * 1024)
+        max_bytes = int(settings.groq_max_upload_mb * 1_000_000)
         if size_bytes > max_bytes:
             logger.info(
-                f"Audio is {size_bytes / 1_048_576:.1f} MB (> "
+                f"Audio is {size_bytes / 1_000_000:.1f} MB (> "
                 f"{settings.groq_max_upload_mb} MB) — using chunked transcription"
             )
             return AudioTranscriber._transcribe_chunked(audio_file_path, report)
@@ -382,6 +384,10 @@ class AudioTranscriber:
         report(42, "Transcribing audio…")
         try:
             ok, result, error_msg = AudioTranscriber._post_audio(audio_file_path)
+            if not ok and error_msg and error_msg.startswith(_TOO_LARGE):
+                # Smaller requests may pass; a short file is simply re-sent.
+                logger.warning("Retrying in chunks after Groq's HTTP 413")
+                return AudioTranscriber._transcribe_chunked(audio_file_path, report)
             if not ok:
                 return False, None, error_msg, None
 
