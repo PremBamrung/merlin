@@ -13,7 +13,10 @@ The service layer, task queue, and DB repositories require zero changes.
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
+
+if TYPE_CHECKING:
+    from merlin.core.checkpoints import Checkpoints
 
 
 @dataclass
@@ -25,6 +28,8 @@ class IngestRequest:
     task_id: str = ""
     progress_callback: Optional[Callable[[int, str], None]] = None
     title_callback: Optional[Callable[[str], None]] = None
+    # Steps saved by an earlier failed attempt. None = nothing is kept.
+    checkpoints: Optional["Checkpoints"] = None
 
     def report(self, percent: int, message: str) -> None:
         """Convenience wrapper — safe to call even if no callback is set."""
@@ -35,6 +40,14 @@ class IngestRequest:
         """Record the document title once known. Safe to call with no callback."""
         if self.title_callback and title:
             self.title_callback(title)
+
+    def load_step(self, source_id: str, step: str) -> Any | None:
+        """What an earlier attempt saved for this step, or None."""
+        return self.checkpoints.load(source_id, step) if self.checkpoints else None
+
+    def save_step(self, source_id: str, step: str, data: Any) -> bool:
+        """Keep a finished step (JSON-serialisable) for a retry. Never raises."""
+        return bool(self.checkpoints and self.checkpoints.save(source_id, step, data))
 
 
 @dataclass

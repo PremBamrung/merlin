@@ -5,6 +5,7 @@ Wraps the existing extraction/summarisation pipeline and returns
 a normalised IngestResult that the generic API layer can persist.
 """
 
+from datetime import datetime
 import json
 import re
 from typing import Optional
@@ -116,6 +117,26 @@ def _normalize_language(value: Optional[str]) -> Optional[str]:
     return None
 
 
+def _comments_to_json(comments: list[dict]) -> list[dict]:
+    """Comments with `posted_at` as text (JSON has no datetimes)."""
+    return [
+        {**c, "posted_at": c["posted_at"].isoformat() if c.get("posted_at") else None}
+        for c in comments
+    ]
+
+
+def _comments_from_json(comments: list[dict]) -> list[dict]:
+    return [
+        {
+            **c,
+            "posted_at": datetime.fromisoformat(c["posted_at"])
+            if c.get("posted_at")
+            else None,
+        }
+        for c in comments
+    ]
+
+
 _YT_REGEX = re.compile(
     r"(?:youtube\.com/(?:[^/\n\s]+/\S+/|(?:v|e(?:mbed)?)/"
     r"|\S*?[?&]v=)|youtu\.be/)([a-zA-Z0-9_-]{11})"
@@ -172,75 +193,21 @@ class YouTubePlugin(KnowledgeSourcePlugin):
         if not video_id:
             raise ValueError(f"Could not extract video ID from: {url}")
 
+        # A re-fetch wants everything new, not what a failed attempt left behind.
+        if request.options.get("fresh") and request.checkpoints:
+            request.checkpoints.clear(video_id)
+
         request.report(10, "Fetching video details and top comments…")
-        video_info, comments = self._fetch_watch_page(url, video_id)
+        video_info, comments = self._get_watch_page(request, url, video_id)
         video_info["video_id"] = video_id
         request.set_title(video_info.get("title", ""))
 
-        # Subtitles (and the audio fallback) come last: the transcript endpoint
-        # is the one YouTube rate-limits hardest, and it can't take the
-        # metadata/comments down with it any more.
-        request.report(25, "Extracting subtitles…")
-        # Title + the start of the description: which language the video is
-        # presented in, used to tell the original audio from an AI dub.
-        hint_text = (
-            f"{video_info.get('title', '')}\n"
-            f"{(video_info.get('description') or '')[:500]}"
-        )
-        unavailable: SubtitlesUnavailable | None = None
-        try:
-            subtitle_result = self._subtitle_extractor.extract_subtitles(
-                video_id,
-                user_languages + ["en", "fr", "de"],
-                hint_text=hint_text,
-            )
-        except SubtitlesUnavailable as e:
-            subtitle_result, unavailable = None, e
-
-        # Audio seconds billed by Groq — only set when the transcription
-        # fallback runs (subtitles are free); drives the transcribe cost row.
-        transcribe_audio_seconds: float | None = None
-        if subtitle_result:
-            subtitles = subtitle_result["subtitles"]
-            detected_language = subtitle_result["language_code"]
-            transcript_language = subtitle_result.get("transcript_language")
-            transcript_source = subtitle_result.get("transcript_source")
-            raw_text = self._subtitle_extractor.extract_text(subtitles)
-        else:
-            unavailable = unavailable or SubtitlesUnavailable("none")
-            reason = _fallback_reason(unavailable)
-            request.report(35, f"{reason} — transcribing the audio instead…")
-            logger.warning(
-                f"No subtitles for {video_id} ({unavailable}), falling back to "
-                f"audio transcription"
-            )
-            # Keep the reason on screen through the fallback's own steps.
-            why = _fallback_failure(unavailable)
-
-            def fallback_report(percent: int, message: str) -> None:
-                request.report(percent, f"{why} · {message}")
-
-            success, fallback_subtitles, error_msg, audio_language = (
-                AudioTranscriber.transcribe_video(video_id, report=fallback_report)
-            )
-            if not success or not fallback_subtitles:
-                raise ValueError(f"{why}, and the audio fallback failed: {error_msg}")
-            subtitles = fallback_subtitles
-            # Whisper auto-detects the spoken language — use it instead of
-            # assuming English, so a French video summarises as French.
-            detected_language = _normalize_language(audio_language) or "en"
-            transcript_language = detected_language
-            transcript_source = "audio"
-            raw_text = self._subtitle_extractor.extract_text(subtitles)
-            # Approximate billed audio length from the last segment's end time
-            # (Groq bills by audio duration). Best-effort — never blocks ingest.
-            try:
-                transcribe_audio_seconds = max(
-                    (s.get("start", 0) or 0) + (s.get("duration", 0) or 0)
-                    for s in subtitles
-                )
-            except (ValueError, TypeError, AttributeError):
-                transcribe_audio_seconds = None
+        # The transcript comes last: its endpoint is the one YouTube rate-limits
+        # hardest, and it can't take the metadata/comments down with it any more.
+        transcript = self._get_transcript(request, video_id, video_info, user_languages)
+        raw_text = transcript["raw_text"]
+        detected_language = transcript["detected_language"]
+        transcribe_audio_seconds = transcript["audio_seconds"]
 
         request.report(50, "Generating summary…")
         summary_lang = self.pick_summary_language(detected_language, user_languages)
@@ -264,8 +231,6 @@ class YouTubePlugin(KnowledgeSourcePlugin):
         # Parse publish date
         published_at = None
         try:
-            from datetime import datetime
-
             published_at = datetime.strptime(video_info["date"], "%d/%m/%Y")
         except Exception:
             pass
@@ -309,8 +274,8 @@ class YouTubePlugin(KnowledgeSourcePlugin):
                 "videos_count": video_info.get("videos"),
                 "timestamps": json.dumps(timestamps),
                 "detected_language": detected_language,
-                "transcript_language": transcript_language,
-                "transcript_source": transcript_source,
+                "transcript_language": transcript["transcript_language"],
+                "transcript_source": transcript["transcript_source"],
                 "summary_language": summary_lang,
                 "thumbnail_url": thumbnail_url,
                 "description": video_info.get("description", ""),
@@ -355,6 +320,144 @@ class YouTubePlugin(KnowledgeSourcePlugin):
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    def _get_watch_page(
+        self, request: IngestRequest, url: str, video_id: str
+    ) -> tuple[dict, list[dict] | None]:
+        """`_fetch_watch_page`, or what an earlier failed attempt saved of it."""
+        saved = request.load_step(video_id, "watch_page")
+        if saved:
+            logger.info(f"Reusing saved metadata and comments for {video_id}")
+            return saved["info"], _comments_from_json(saved["comments"])
+        info, comments = self._fetch_watch_page(url, video_id)
+        # Without its comments the page is worth fetching again on a retry.
+        if comments is not None:
+            request.save_step(
+                video_id,
+                "watch_page",
+                {"info": info, "comments": _comments_to_json(comments)},
+            )
+        return info, comments
+
+    def _get_transcript(
+        self,
+        request: IngestRequest,
+        video_id: str,
+        video_info: dict,
+        user_languages: list[str],
+    ) -> dict:
+        """The transcript and what is known about it, saved for a retry.
+
+        Keys: raw_text, detected_language, transcript_language,
+        transcript_source, audio_seconds (None unless Groq transcribed it).
+        """
+        saved = request.load_step(video_id, "transcript")
+        # The languages can decide which subtitle track is picked.
+        if saved and saved["languages"] == user_languages:
+            logger.info(f"Reusing saved transcript for {video_id}")
+            request.report(45, "Reusing saved transcript…")
+            return saved["transcript"]
+        transcript = self._fetch_transcript(
+            request, video_id, video_info, user_languages
+        )
+        if (
+            request.save_step(
+                video_id,
+                "transcript",
+                {"languages": user_languages, "transcript": transcript},
+            )
+            and request.checkpoints
+        ):
+            request.checkpoints.drop_audio(video_id)
+        return transcript
+
+    def _fetch_transcript(
+        self,
+        request: IngestRequest,
+        video_id: str,
+        video_info: dict,
+        user_languages: list[str],
+    ) -> dict:
+        """Subtitles from YouTube, else the audio through Whisper."""
+        request.report(25, "Extracting subtitles…")
+        # Title + the start of the description: which language the video is
+        # presented in, used to tell the original audio from an AI dub.
+        hint_text = (
+            f"{video_info.get('title', '')}\n"
+            f"{(video_info.get('description') or '')[:500]}"
+        )
+        unavailable: SubtitlesUnavailable | None = None
+        try:
+            subtitle_result = self._subtitle_extractor.extract_subtitles(
+                video_id,
+                user_languages + ["en", "fr", "de"],
+                hint_text=hint_text,
+            )
+        except SubtitlesUnavailable as e:
+            subtitle_result, unavailable = None, e
+
+        # Audio seconds billed by Groq — only set when the transcription
+        # fallback runs (subtitles are free); drives the transcribe cost row.
+        transcribe_audio_seconds: float | None = None
+        if subtitle_result:
+            subtitles = subtitle_result["subtitles"]
+            detected_language = subtitle_result["language_code"]
+            transcript_language = subtitle_result.get("transcript_language")
+            transcript_source = subtitle_result.get("transcript_source")
+            raw_text = self._subtitle_extractor.extract_text(subtitles)
+        else:
+            unavailable = unavailable or SubtitlesUnavailable("none")
+            reason = _fallback_reason(unavailable)
+            request.report(35, f"{reason} — transcribing the audio instead…")
+            logger.warning(
+                f"No subtitles for {video_id} ({unavailable}), falling back to "
+                f"audio transcription"
+            )
+            # Keep the reason on screen through the fallback's own steps.
+            why = _fallback_failure(unavailable)
+
+            def fallback_report(percent: int, message: str) -> None:
+                request.report(percent, f"{why} · {message}")
+
+            # Keep the audio until its transcript is saved: a retry after a
+            # Groq failure then doesn't download it again.
+            audio_path = (
+                request.checkpoints.audio_path(video_id)
+                if request.checkpoints
+                else None
+            )
+            keep = {"keep_audio": audio_path} if audio_path else {}
+            success, fallback_subtitles, error_msg, audio_language = (
+                AudioTranscriber.transcribe_video(
+                    video_id, report=fallback_report, **keep
+                )
+            )
+            if not success or not fallback_subtitles:
+                raise ValueError(f"{why}, and the audio fallback failed: {error_msg}")
+            subtitles = fallback_subtitles
+            # Whisper auto-detects the spoken language — use it instead of
+            # assuming English, so a French video summarises as French.
+            detected_language = _normalize_language(audio_language) or "en"
+            transcript_language = detected_language
+            transcript_source = "audio"
+            raw_text = self._subtitle_extractor.extract_text(subtitles)
+            # Approximate billed audio length from the last segment's end time
+            # (Groq bills by audio duration). Best-effort — never blocks ingest.
+            try:
+                transcribe_audio_seconds = max(
+                    (s.get("start", 0) or 0) + (s.get("duration", 0) or 0)
+                    for s in subtitles
+                )
+            except (ValueError, TypeError, AttributeError):
+                transcribe_audio_seconds = None
+
+        return {
+            "raw_text": raw_text,
+            "detected_language": detected_language,
+            "transcript_language": transcript_language,
+            "transcript_source": transcript_source,
+            "audio_seconds": transcribe_audio_seconds,
+        }
 
     def _fetch_watch_page(
         self, url: str, video_id: str

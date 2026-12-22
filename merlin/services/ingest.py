@@ -14,10 +14,12 @@ import uuid
 
 from merlin.config import settings
 from merlin.core import tunables
+from merlin.core.checkpoints import Checkpoints
 from merlin.core.logging import logger
 from merlin.core.task_queue import task_queue
 from merlin.db.engine import SessionFactory
 from merlin.db.models import KnowledgeItem
+from merlin.db.repositories.checkpoints import IngestCheckpointRepository
 from merlin.db.repositories.knowledge import (
     KnowledgeItemRepository,
     YouTubeCommentRepository,
@@ -109,8 +111,10 @@ def persist_result(task_id: str, result) -> None:
         BackgroundTaskRepository.set_completed(
             session, task_id, {"knowledge_item_id": item.id}, knowledge_item_id=item.id
         )
+        IngestCheckpointRepository.delete(session, result.source_type, result.source_id)
         item_id = item.id  # capture before commit expires the instance
         session.commit()
+    Checkpoints(result.source_type).drop_audio(result.source_id)
 
     _record_ingest_usage(item_id, result)
     # Classify BEFORE embedding: the classifier is what writes real tags now
@@ -508,7 +512,8 @@ def refetch(
     return task_queue.submit_ingest(
         plugin=plugin,
         raw_input=f"https://www.youtube.com/watch?v={video_id}",
-        options={"languages": languages or ["en", "fr"]},
+        # fresh: ignore steps saved by an earlier failed attempt.
+        options={"languages": languages or ["en", "fr"], "fresh": True},
         on_complete=persist_result,
     )
 

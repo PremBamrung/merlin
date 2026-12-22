@@ -15,6 +15,7 @@ from typing import Callable
 import uuid
 
 from merlin.core import telemetry
+from merlin.core.checkpoints import Checkpoints
 from merlin.core.logging import logger
 from merlin.db.engine import SessionFactory
 from merlin.db.repositories.tasks import BackgroundTaskRepository
@@ -334,6 +335,7 @@ class TaskQueue:
                 task_id=task_id,
                 progress_callback=progress_callback,
                 title_callback=title_callback,
+                checkpoints=Checkpoints(plugin.source_type),
             )
             result: IngestResult = plugin.ingest(request)
 

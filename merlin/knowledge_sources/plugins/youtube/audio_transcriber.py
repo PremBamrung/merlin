@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 from typing import Callable, Dict, List, Optional
+import uuid
 
 import groq
 import yt_dlp
@@ -409,9 +410,31 @@ class AudioTranscriber:
             return False, None, error_msg, None
 
     @staticmethod
+    def _copy_audio(source: Optional[Path], target: Optional[Path]) -> Optional[Path]:
+        """Copy kept audio in or out; None if there is nothing to copy or it failed.
+
+        Written beside `target` then renamed, so a half-copied file is never
+        mistaken for the whole audio.
+        """
+        if source is None or target is None:
+            return None
+        part = target.with_name(f"{target.stem}-{uuid.uuid4().hex}.part")
+        try:
+            if not source.exists() or source.stat().st_size == 0:
+                return None
+            shutil.copyfile(source, part)
+            part.replace(target)
+            return target
+        except OSError as e:
+            logger.warning(f"Copying audio {source} to {target} failed: {e}")
+            part.unlink(missing_ok=True)
+            return None
+
+    @staticmethod
     def transcribe_video(
         video_id: str,
         report: Optional[Report] = None,
+        keep_audio: Optional[Path] = None,
     ) -> tuple[bool, Optional[List[Dict]], Optional[str], Optional[str]]:
         """Downloads a video's audio and transcribes it.
 
@@ -423,6 +446,10 @@ class AudioTranscriber:
                 built from it, dropping tracking/position params (`&pp=`, `&t=`).
             report: optional (percent, message) progress callback — the
                 download / re-encode / transcribe steps report at 36–42%.
+            keep_audio: file to keep the re-encoded audio in for a retry; when
+                it already exists it is used instead of downloading. The caller
+                deletes it once the transcript is safe. Audio that was reused
+                and failed again is deleted here, in case the file is at fault.
 
         Returns:
             tuple[bool, Optional[List[Dict]], Optional[str], Optional[str]]:
@@ -436,6 +463,17 @@ class AudioTranscriber:
         logger.info(f"Starting video transcription for: {video_url}")
 
         try:
+            saved = AudioTranscriber._copy_audio(
+                keep_audio, Path(work_dir) / "speech.ogg"
+            )
+            if saved:
+                logger.info(f"Reusing the audio saved for {video_id}")
+                report(40, "Reusing the downloaded audio…")
+                outcome = AudioTranscriber.transcribe_audio(str(saved), report)
+                if not outcome[0]:
+                    keep_audio.unlink(missing_ok=True)
+                return outcome
+
             report(36, "Downloading audio…")
             success, result = AudioTranscriber.download_audio(video_url, work_dir)
             if not success:
@@ -454,6 +492,8 @@ class AudioTranscriber:
                 f"Re-encoded to speech audio "
                 f"({os.path.getsize(speech_path) / 1_048_576:.1f} MB)"
             )
+
+            AudioTranscriber._copy_audio(Path(speech_path), keep_audio)
 
             return AudioTranscriber.transcribe_audio(speech_path, report)
         finally:

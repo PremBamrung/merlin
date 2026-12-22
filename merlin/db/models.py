@@ -206,6 +206,18 @@ class BackgroundTask(Base):
     )
 
 
+class IngestCheckpoint(Base):
+    """A finished step of an ingest that hasn't completed — see core.checkpoints."""
+
+    __tablename__ = "ingest_checkpoints"
+
+    source_type = Column(String(50), primary_key=True)
+    source_id = Column(String(255), primary_key=True)
+    step = Column(String(50), primary_key=True)
+    data = Column(Text, nullable=False)  # JSON; the plugin decides its shape
+    created_at = Column(DateTime, nullable=False, default=_now)
+
+
 class Embedding(Base):
     """Vector chunks for semantic search (Phase 3)."""
 

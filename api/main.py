@@ -132,6 +132,17 @@ def _settle_interrupted_tasks() -> None:
         logger.warning("Settling interrupted tasks failed", exc_info=True)
 
 
+def _prune_ingest_checkpoints() -> None:
+    """Delete the saved steps of ingests nobody retried in time. Never fatal."""
+    try:
+        from merlin.core.checkpoints import prune_expired
+
+        if n := prune_expired():
+            logger.info("Deleted %d expired ingest step(s)", n)
+    except Exception:
+        logger.warning("Pruning ingest checkpoints failed", exc_info=True)
+
+
 def create_app() -> FastAPI:
     # First, so everything below runs instrumented. A no-op unless TRACES_DIR
     # is set; never raises.
@@ -149,6 +160,7 @@ def create_app() -> FastAPI:
     # Nothing is running yet in this process, so any unfinished task row is an
     # orphan from the last one — settle it before the SPA re-attaches to it.
     _settle_interrupted_tasks()
+    _prune_ingest_checkpoints()
 
     # Backfill any missing item vectors in the background (no-op without a
     # provider; never blocks boot). New items embed at ingest; this heals the

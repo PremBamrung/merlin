@@ -25,6 +25,12 @@ class Settings(BaseSettings):
     # main .db file.
     sqlite_journal_mode: str = "WAL"
 
+    # Finished steps of an ingest that then failed or was cancelled (metadata,
+    # comments, transcript, audio) are kept this long, so a retry resumes.
+    ingest_checkpoint_days: float = 7.0
+    # Where that audio is kept. Empty = "ingest_audio" next to the database.
+    ingest_audio_dir: str = ""
+
     # Which LLM backend every path (summarise, classify, chat) runs on, via
     # Pydantic AI: "openrouter" (default) or "litellm" (the self-hosted proxy on
     # the NAS, fronting Gemini on Vertex — see docs/LITELLM_GEMINI_PLAN.md).

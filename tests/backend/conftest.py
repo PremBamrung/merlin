@@ -92,6 +92,7 @@ def _clean_tables(_migrate_temp_db):
             "chat_messages",
             "chat_threads",
             "app_state",
+            "ingest_checkpoints",
         ):
             conn.execute(text(f"DELETE FROM {table}"))
 
