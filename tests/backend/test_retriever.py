@@ -6,7 +6,10 @@ the actual SQLite FTS5 path, not a mock.
 
 from __future__ import annotations
 
-from merlin.db.engine import get_db
+import pytest
+from sqlalchemy import event
+
+from merlin.db.engine import engine, get_db
 from merlin.rag.retriever import HybridRetriever
 
 _r = HybridRetriever()
@@ -93,3 +96,36 @@ def test_results_ranked_and_capped(make_item):
     # Scores are descending (larger = more relevant after the bm25 flip).
     scores = [h.score for h in hits]
     assert scores == sorted(scores, reverse=True)
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+def test_count_matches_full_text_first(make_item, scoped):
+    """`count()` must run the MATCH once and look items up by rowid. The other
+    join order re-runs the MATCH per item (36s on a 2.8k-item library)."""
+    make_item(title="One moat", source_id="m1")
+    make_item(title="Two moats", source_id="m2")
+    make_item(title="Unrelated", source_id="m3")
+    hits = _retrieve("moat")
+    filters = (
+        {"source_types": ["youtube"], "item_ids": [h.knowledge_item_id for h in hits]}
+        if scoped
+        else {}
+    )
+    seen = []
+
+    def record(_conn, _cursor, statement, parameters, _context, _many):
+        seen.append((statement, parameters))
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        with get_db() as db:
+            assert _r.count(db, "moat", **filters) == 2
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    sql, params = next(s for s in seen if "count(*)" in s[0])
+    with engine.connect() as conn:
+        plan = conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {sql}", params).fetchall()
+    steps = [row[3] for row in plan]
+    assert steps[0].startswith("SCAN fts VIRTUAL TABLE")
+    assert any("ki USING INTEGER PRIMARY KEY (rowid=?)" in s for s in steps)

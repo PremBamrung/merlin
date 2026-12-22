@@ -471,11 +471,14 @@ class HybridRetriever:
             return 0
         date_clause = _date_clause(after, before, params)
         date_clause += _ids_clause(item_ids, params)
+        # CROSS JOIN pins the join order: SQLite never reorders it. Left to
+        # choose, some versions (3.46, in the Docker image) walk the items and
+        # re-run the MATCH for each one: ~36s instead of ~0.03s on 2.8k items.
         sql = text(
             f"""
             SELECT count(*)
-            FROM knowledge_items ki
-            JOIN knowledge_fts fts ON ki.rowid = fts.rowid
+            FROM knowledge_fts fts
+            CROSS JOIN knowledge_items ki ON ki.rowid = fts.rowid
             WHERE knowledge_fts MATCH :q
               AND ki.status = 'completed'
               {source_clause}{date_clause}
