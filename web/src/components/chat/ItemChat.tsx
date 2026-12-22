@@ -36,7 +36,10 @@ export function ItemChat({
     id: `item-${itemId}`,
   });
   const [input, setInput] = useState("");
-  const { scrollRef, bottomRef, pinned, scrollToBottom } = useStickToBottom(messages);
+  const { scrollRef, bottomRef, pinned, scrollToBottom } = useStickToBottom(
+    messages,
+    isStreaming && messages.length > 0,
+  );
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
   const filters = useMemo<ChatFilters>(() => ({ item_id: itemId }), [itemId]);

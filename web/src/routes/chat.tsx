@@ -276,7 +276,10 @@ function ChatConversation({
   // Follow the stream to the bottom only while the user is already pinned there,
   // so scrolling up to re-read isn't interrupted by incoming tokens. `pinned`
   // drives the jump-to-latest button; `scrollToBottom` re-engages it.
-  const { scrollRef, bottomRef, pinned, scrollToBottom } = useStickToBottom(messages);
+  const { scrollRef, bottomRef, pinned, scrollToBottom } = useStickToBottom(
+    messages,
+    isStreaming && messages.length > 0,
+  );
 
   // Send + always snap to the latest turn (a send is an explicit "go to bottom"
   // intent even if the user had scrolled up). Clears the saved draft.

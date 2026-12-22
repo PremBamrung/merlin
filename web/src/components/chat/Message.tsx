@@ -42,6 +42,7 @@ import {
   type Citation,
   type TurnError,
 } from "@/hooks/useAgentChat";
+import { useSmoothText } from "@/hooks/useSmoothText";
 import { msgTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -242,13 +243,13 @@ export const Message = memo(function Message({
             );
           }
           return (
-            // Joy — writing: a glowing caret rides the end of the answer.
-            <Markdown
+            <AnswerText
               key={seg.key}
-              className={cn("[&>:first-child]:mt-0 [&>:last-child]:mb-0", writing && "m-streaming")}
-            >
-              {linkifyCitationMarkers(seg.text, citations, message.id)}
-            </Markdown>
+              text={seg.text}
+              writing={writing}
+              citations={citations}
+              messageId={message.id}
+            />
           );
         })}
 
@@ -352,6 +353,32 @@ export const Message = memo(function Message({
     </div>
   );
 });
+
+/** A run of answer text, revealed smoothly while the model writes it. */
+function AnswerText({
+  text,
+  writing,
+  citations,
+  messageId,
+}: {
+  text: string;
+  writing: boolean;
+  citations: Citation[];
+  messageId: string;
+}) {
+  // Cut the raw text, then linkify: a half-revealed marker is hidden like a
+  // half-streamed one, and a chip's link never shows cut in two.
+  const { shown, settled } = useSmoothText(text, writing);
+  return (
+    // Joy — writing: a glowing caret rides the end of the answer.
+    <Markdown
+      streaming={!settled}
+      className={cn("[&>:first-child]:mt-0 [&>:last-child]:mb-0", !settled && "m-streaming")}
+    >
+      {linkifyCitationMarkers(shown, citations, messageId)}
+    </Markdown>
+  );
+}
 
 /** Why a saved answer is partial: stopped, out of steps, or broken off. */
 function EndedNote({

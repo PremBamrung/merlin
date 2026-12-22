@@ -11,15 +11,17 @@ const THRESHOLD = 80;
  *
  * Attach `scrollRef` to the scrollable container and `bottomRef` to a sentinel
  * at the end of the list, and pass the streaming value (`messages`) as `dep` so
- * each new chunk re-triggers the scroll.
+ * each new chunk re-triggers the scroll. While `growing`, the scroll also follows
+ * the content's height: answer text is revealed between chunks.
  *
- * Stickiness is decided by detecting genuine *upward* movement (user intent)
- * rather than by absolute position. Programmatic scrolls and content growth only
+ * Stickiness is decided by detecting genuine *upward* movement (user intent:
+ * an upward wheel or drag, however small, or a large upward scroll by any other
+ * means) rather than by absolute position. Programmatic scrolls and content growth only
  * ever move the viewport down, so they never spuriously un-stick — which a naive
  * "distance from bottom" check would do whenever the smooth-scroll animation
  * lags behind fast tokens.
  */
-export function useStickToBottom<T>(dep: T) {
+export function useStickToBottom<T>(dep: T, growing = false) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -43,7 +45,7 @@ export function useStickToBottom<T>(dep: T) {
     const distance = el.scrollHeight - top - el.clientHeight;
     if (top < prevTop.current - 2 && distance > THRESHOLD) {
       stick.current = false; // user scrolled up to read — let them
-    } else if (distance < THRESHOLD) {
+    } else if (distance <= 2 || (distance < THRESHOLD && top > prevTop.current)) {
       stick.current = true; // back near the bottom — resume following
     }
     prevTop.current = top;
@@ -53,8 +55,37 @@ export function useStickToBottom<T>(dep: T) {
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    el.addEventListener("scroll", onScroll, { passive: true });
-    return () => el.removeEventListener("scroll", onScroll);
+    // The text grows many times a second, so waiting for a big upward move would
+    // pull a slow scroll back down: let go on the first wheel or drag up. (Not
+    // on any upward `scroll`: a work trace folding away causes those too.)
+    const letGo = () => {
+      if (el.scrollTop <= 0) return;
+      stick.current = false;
+      setPinned(false);
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaY < 0) letGo();
+    };
+    let touchY = 0;
+    const onTouchStart = (e: TouchEvent) => {
+      touchY = e.touches[0].clientY;
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      const y = e.touches[0].clientY;
+      if (y > touchY) letGo(); // finger down = content up
+      touchY = y;
+    };
+    const passive = { passive: true };
+    el.addEventListener("scroll", onScroll, passive);
+    el.addEventListener("wheel", onWheel, passive);
+    el.addEventListener("touchstart", onTouchStart, passive);
+    el.addEventListener("touchmove", onTouchMove, passive);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+    };
   }, [onScroll]);
 
   useEffect(() => {
@@ -65,6 +96,18 @@ export function useStickToBottom<T>(dep: T) {
       bottomRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
     }
   }, [dep]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    const content = bottomRef.current?.parentElement;
+    if (!growing || !el || !content) return;
+    const observer = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(content);
+    // The last characters land just after the stream ends — follow them too.
+    return () => void setTimeout(() => observer.disconnect(), 600);
+  }, [growing]);
 
   return { scrollRef, bottomRef, pinned, scrollToBottom };
 }

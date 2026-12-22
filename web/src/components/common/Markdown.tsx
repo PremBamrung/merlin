@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import { CopyButton } from "@/components/common/CopyButton";
 import { cn } from "@/lib/utils";
 import { setCiteHot } from "@/lib/citeHot";
+import { splitMarkdownBlocks } from "@/lib/markdownBlocks";
 
 // Inline citation chips: `linkifyCitationMarkers` rewrites answer markers into
 // `[n](#cite-<messageId>-<item_id>)`; here we render that sentinel href as a
@@ -88,18 +89,33 @@ const components: Components = {
   },
 };
 
+const remarkPlugins = [remarkGfm];
+
+/** One separately parsed piece. Adds no element of its own. */
+const Block = memo(function Block({ text }: { text: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={remarkPlugins} components={components}>
+      {text}
+    </ReactMarkdown>
+  );
+});
+
 /**
  * Markdown renderer with prose styling tuned to the design tokens.
  * Reading column is capped to ~70ch by the caller (Reader); we just style runs.
  * Memoized: parsing is the expensive part, and a streaming answer re-renders
  * its finished text and reasoning blocks along with the one still growing.
+ * `streaming`: the text is still growing, so parse it block by block and only
+ * redo the last one.
  */
 export const Markdown = memo(function Markdown({
   children,
   className,
+  streaming = false,
 }: {
   children: string;
   className?: string;
+  streaming?: boolean;
 }) {
   return (
     <div
@@ -130,9 +146,9 @@ export const Markdown = memo(function Markdown({
         className,
       )}
     >
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-        {children}
-      </ReactMarkdown>
+      {(streaming ? splitMarkdownBlocks(children) : [children]).map((text, i) => (
+        <Block key={i} text={text} />
+      ))}
     </div>
   );
 });
