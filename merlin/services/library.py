@@ -5,6 +5,7 @@ Returns plain dicts (not ORM objects), so the UI never touches a live session
 or a detached instance. Serialization is done while the session is open.
 """
 
+from collections.abc import Iterable
 from datetime import datetime
 import difflib
 import json
@@ -145,6 +146,98 @@ def list_items(
             "page": page,
             "per_page": per_page,
         }
+
+
+# --------------------------------------------------------------------------- #
+# Short ids for the chat agent. Models miscopy 36-character UUIDs, so tools show
+# only the first 8 characters. Where two library items share those, both get
+# more, so no two items a conversation retrieves can carry the same short id.
+# --------------------------------------------------------------------------- #
+
+SHORT_ID_CHARS = 8
+# Where to cut a UUID: the end of each of its groups.
+_SHORT_ID_CUTS = (SHORT_ID_CHARS, 13, 18, 23)
+
+
+def _ids_sharing_prefix(refs: list[str]) -> list[str]:
+    """Every library id whose first 8 characters match one of ``refs``."""
+    from sqlalchemy import func
+
+    from merlin.db.models import KnowledgeItem
+
+    heads = {r[:SHORT_ID_CHARS].lower() for r in refs}
+    if not heads:
+        return []
+    head = func.lower(func.substr(KnowledgeItem.id, 1, SHORT_ID_CHARS))
+    with SessionFactory() as session:
+        return [
+            row[0] for row in session.query(KnowledgeItem.id).filter(head.in_(heads))
+        ]
+
+
+def short_ids(item_ids: list[str]) -> dict[str, str]:
+    """``{item_id: short id}``: 8 characters, or as many more as it takes to be
+    unique in the library."""
+    ids = [str(i) for i in item_ids if i]
+    others = {*_ids_sharing_prefix(ids), *ids}
+    out = {}
+    for item_id in ids:
+        out[item_id] = next(
+            (
+                item_id[:cut]
+                for cut in _SHORT_ID_CUTS
+                if not any(o != item_id and o.startswith(item_id[:cut]) for o in others)
+            ),
+            item_id,
+        )
+    return out
+
+
+def match_item_id(ref: str, item_ids: Iterable[str]) -> str | None:
+    """The one id in ``item_ids`` that ``ref`` (as a model wrote it) means.
+
+    An exact id, else a unique prefix, else — the tail was miscopied — a unique
+    match on the first 8 characters. None when nothing or several match: better
+    to miss a source than name the wrong one. Same rules as `citationIndex` in
+    web/src/lib/citationMarkers.ts.
+    """
+    ids = list(dict.fromkeys(item_ids))
+    ref = ref.strip().lstrip("[#").rstrip("]. …-").lower()
+    for item_id in ids:
+        if item_id.lower() == ref:
+            return item_id
+    if len(ref) < SHORT_ID_CHARS:
+        return None
+    for prefix in (ref, ref[:SHORT_ID_CHARS]):
+        hits = [i for i in ids if i.lower().startswith(prefix)]
+        if hits:
+            return hits[0] if len(hits) == 1 else None
+    return None
+
+
+def resolve_item_id(ref: str) -> str | None:
+    """The library item a short, full or slightly damaged id refers to."""
+    ref = str(ref)
+    cleaned = ref.strip().lstrip("[#")
+    return match_item_id(ref, _ids_sharing_prefix([cleaned]))
+
+
+def items_by_ref(refs: list[str]) -> list[dict]:
+    """``{id, title, source_type}`` of the items ``refs`` (short or full ids)
+    point to, in order; unknown and ambiguous ones are left out."""
+    from merlin.db.models import KnowledgeItem
+
+    candidates = _ids_sharing_prefix(refs)
+    found = [match_item_id(r, candidates) for r in refs]
+    ids = list(dict.fromkeys(i for i in found if i))
+    if not ids:
+        return []
+    with SessionFactory() as session:
+        rows = {
+            i.id: {"id": i.id, "title": i.title, "source_type": i.source_type}
+            for i in session.query(KnowledgeItem).filter(KnowledgeItem.id.in_(ids))
+        }
+    return [rows[i] for i in ids if i in rows]
 
 
 # The fields a chat source card needs beyond what the agent's citation carries.

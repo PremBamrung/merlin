@@ -304,14 +304,14 @@ def test_scoped_search_and_browse_only_see_the_items(item):
             self.deps = deps
 
     scoped = agent.search_library(Ctx(deps), "rainy keyboard")
-    assert other not in scoped and all(i in scoped for i in ids)
-    assert other in agent.search_library(Ctx(chat.deps_from_filters({})), "rainy")
+    assert other[:8] not in scoped and all(f"[{i[:8]}]" in scoped for i in ids)
+    assert other[:8] in agent.search_library(Ctx(chat.deps_from_filters({})), "rainy")
 
     browsed = agent.browse_library(Ctx(deps), search="rainy")
-    assert other not in browsed and "3" in browsed.splitlines()[0]
+    assert other[:8] not in browsed and "3" in browsed.splitlines()[0]
 
     notice = agent.scope_notice(Ctx(deps))
-    assert "Rainy 75" in notice and all(f"[#{i}]" in notice for i in ids)
+    assert "Rainy 75" in notice and all(f"[#{i[:8]}]" in notice for i in ids)
     assert agent.scope_notice(Ctx(chat.deps_from_filters({}))) == ""
     empty = agent.scope_notice(Ctx(chat.deps_from_filters({"item_ids": ["x"]})))
     assert "no longer" in empty

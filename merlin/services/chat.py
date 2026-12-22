@@ -12,6 +12,7 @@ the `api → services → rag` dependency arrow).
 from __future__ import annotations
 
 from datetime import UTC, datetime, tzinfo
+import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from merlin.core import tunables
@@ -26,6 +27,11 @@ from merlin.services import comments, library
 
 # The browser's per-message timestamp part (web/src/hooks/useAgentChat.ts).
 MESSAGE_TIME_PART = "data-message-time"
+
+# The two source tiers saved under each answer (api/routers/chat.py).
+_CITATION_PARTS = ("data-citations", "data-sources-viewed")
+# Where a library tool's text output names an item: `[id] title` or `id: …`.
+_TOOL_ITEM_RE = re.compile(r"^(?:\[|id: )([0-9a-f]{8}[0-9a-f-]*)", re.MULTILINE)
 
 __all__ = [
     "ChatDeps",
@@ -81,7 +87,36 @@ def deps_from_request(body: dict | None) -> ChatDeps:
     deps = deps_from_filters(body.get("filters"))
     deps.tz = _parse_tz(body.get("tz"))
     deps.user_times = user_message_times(body.get("messages"), body.get("sent_at"))
+    deps.known.update(conversation_items(body.get("messages")))
     return deps
+
+
+def conversation_items(messages: list | None) -> dict[str, dict]:
+    """``{item_id: citation}`` for every library item earlier turns retrieved,
+    so an answer can cite one without a tool fetching it again.
+
+    Mostly the sources saved under each answer; items a tool only listed
+    (`browse_library`) are read back from its output.
+    """
+    known: dict[str, dict] = {}
+    refs: list[str] = []
+    for msg in messages or []:
+        if not isinstance(msg, dict) or msg.get("role") != "assistant":
+            continue
+        for part in msg.get("parts") or []:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") in _CITATION_PARTS:
+                for c in (part.get("data") or {}).get("items") or []:
+                    if isinstance(c, dict) and c.get("item_id"):
+                        known.setdefault(c["item_id"], c)
+            elif isinstance(part.get("output"), str):
+                refs += _TOOL_ITEM_RE.findall(part["output"])
+    refs = [r for r in dict.fromkeys(refs) if not library.match_item_id(r, known)]
+    listed = ChatDeps()
+    for item in library.items_by_ref(refs):
+        listed.know_item(item)
+    return {**listed.known, **known}
 
 
 def user_message_times(

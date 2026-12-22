@@ -67,6 +67,19 @@ export type Citation = {
 export const CITATIONS_PART = "data-citations";
 export const SOURCES_VIEWED_PART = "data-sources-viewed";
 
+/** Ids of every item the conversation has retrieved, space-separated: a string,
+ * so it stays equal between tokens and doesn't defeat `Message`'s memo. */
+export function retrievedDocIds(messages: UIMessage[]): string {
+  const ids = new Set<string>();
+  for (const m of messages) {
+    for (const p of m.parts as { type: string; data?: { items?: Citation[] } }[]) {
+      if (p.type !== CITATIONS_PART && p.type !== SOURCES_VIEWED_PART) continue;
+      for (const c of p.data?.items ?? []) ids.add(c.item_id);
+    }
+  }
+  return [...ids].join(" ");
+}
+
 /**
  * Per-turn usage emitted by the server at end-of-turn: token counts, an
  * estimated cost, and context-window occupancy. `context_used` is the *last*

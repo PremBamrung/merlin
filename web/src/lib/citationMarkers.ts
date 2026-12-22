@@ -9,7 +9,8 @@
  * Dependency-free on purpose: the Home route strips markers too, and must not
  * pull the AI SDK (which `useAgentChat` imports) out of its lazy chunk.
  *
- * An id is 8+ hex/dash chars, so prose brackets like `[1]` never match. The
+ * An id is 8+ hex/dash chars, so prose brackets like `[1]` never match; it may
+ * end in an ellipsis (`[#a1b2c3d4-...]`), another way models shorten ids. The
  * separators are unambiguous (an id never contains space, comma, `;` or `#`),
  * which keeps the patterns linear — no catastrophic backtracking on a long
  * unclosed `[…`.
@@ -17,7 +18,8 @@
 
 import type { Citation } from "@/hooks/useAgentChat";
 
-const ID = "[0-9a-fA-F-]{8,}";
+const HEX = "[0-9a-fA-F-]{8,}";
+const ID = `${HEX}(?:\\s*(?:\\.{2,}|…))?`;
 const GROUP = `\\[\\s*#?${ID}(?:(?:\\s*[,;]\\s*|\\s+)#?${ID}|#${ID})*\\s*\\]`;
 
 /** One marker bracket, single or grouped. */
@@ -37,8 +39,10 @@ const CODE_WRAPPED_MARKER_RE = new RegExp(`\`\\s*(${GROUP}(?:\\s*${GROUP})*)\\s*
  * so a half-typed `[0dd1864…` or `[#a, #b…` never flashes while streaming —
  * nor the opening backtick of a code-wrapped one. */
 // One flat character class (no nested quantifiers), so it stays linear.
-const PARTIAL_MARKER_RE = /`?\[[\s#,;0-9a-fA-F-]*$/;
-const ID_RE = new RegExp(ID, "g");
+const PARTIAL_MARKER_RE = /`?\[[\s#,;.…0-9a-fA-F-]*$/;
+const ID_RE = new RegExp(HEX, "g");
+/** How many characters of an id the agent is shown (more on a collision). */
+const SHORT_ID_CHARS = 8;
 
 const isBlank = (ch: string | undefined) => ch === " " || ch === "\t";
 
@@ -92,12 +96,24 @@ export function stripCitationMarkers(text: string): string {
   return dropPartial(replaceMarkers(noWrapped, MARKER_RE, () => ""));
 }
 
-/** Resolve a marker id (often a UUID prefix) to its index in `citations`. */
-function citationIndex(markerId: string, citations: Citation[]): number {
-  const id = markerId.toLowerCase();
-  let idx = citations.findIndex((c) => c.item_id.toLowerCase() === id);
-  if (idx < 0) idx = citations.findIndex((c) => c.item_id.toLowerCase().startsWith(id));
-  return idx;
+/**
+ * Resolve a marker id to its index in `citations`: the exact id, else a unique
+ * prefix, else — the tail was miscopied — a unique match on its first 8 chars.
+ *
+ * Uniqueness is checked against `docIds`, every item the conversation has
+ * retrieved, not just this answer's sources: an id that could mean two of them
+ * gets no chip rather than a wrong one. Same rules as the backend's
+ * `library.match_item_id`.
+ */
+function citationIndex(markerId: string, citations: Citation[], docIds: string[]): number {
+  const id = markerId.toLowerCase().replace(/-+$/, "");
+  const all = [...new Set([...citations.map((c) => c.item_id), ...docIds])];
+  let hits = all.filter((d) => d.toLowerCase() === id);
+  for (const prefix of [id, id.slice(0, SHORT_ID_CHARS)]) {
+    if (hits.length || prefix.length < SHORT_ID_CHARS) break;
+    hits = all.filter((d) => d.toLowerCase().startsWith(prefix));
+  }
+  return hits.length === 1 ? citations.findIndex((c) => c.item_id === hits[0]) : -1;
 }
 
 /** DOM anchor id for a Source card, unique per message so the same item cited
@@ -113,17 +129,19 @@ export function citeAnchorId(messageId: string, itemId: string): string {
  * that scrolls to its Source card. A grouped marker becomes adjacent chips, one
  * per distinct item. Ids that don't resolve to a known citation — e.g. while
  * the citations list is still streaming in, or a hallucinated id — are
- * dropped. The `#cite-` href is rendered as a chip by `Markdown`.
+ * dropped. `docIds` are the items the whole conversation retrieved (see
+ * `citationIndex`). The `#cite-` href is rendered as a chip by `Markdown`.
  */
 export function linkifyCitationMarkers(
   text: string,
   citations: Citation[],
   messageId: string,
+  docIds: string[] = [],
 ): string {
   if (!citations.length) return stripCitationMarkers(text);
   const linked = replaceMarkers(unwrapCodeMarkers(text), MARKER_RE, (group) => {
     const ids = group.match(ID_RE) ?? [];
-    return [...new Set(ids.map((id) => citationIndex(id, citations)))]
+    return [...new Set(ids.map((id) => citationIndex(id, citations, docIds)))]
       .filter((idx) => idx >= 0)
       .map((idx) => `[${idx + 1}](#${citeAnchorId(messageId, citations[idx].item_id)})`)
       .join("");

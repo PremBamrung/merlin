@@ -138,6 +138,7 @@ export const Message = memo(function Message({
   compact = false,
   fresh = false,
   interrupted = false,
+  docIds = "",
 }: {
   message: UIMessage;
   isLast: boolean;
@@ -151,6 +152,8 @@ export const Message = memo(function Message({
   fresh?: boolean;
   /** The stream failed on this turn: show where the answer stopped. */
   interrupted?: boolean;
+  /** `retrievedDocIds(messages)`: checked so an ambiguous id gets no chip. */
+  docIds?: string;
 }) {
   const parts = (message.parts ?? []) as AnyPart[];
   // Stripped of inline `[#id]` markers — used for the copy action.
@@ -249,6 +252,7 @@ export const Message = memo(function Message({
               writing={writing}
               citations={citations}
               messageId={message.id}
+              docIds={docIds}
             />
           );
         })}
@@ -360,11 +364,13 @@ function AnswerText({
   writing,
   citations,
   messageId,
+  docIds,
 }: {
   text: string;
   writing: boolean;
   citations: Citation[];
   messageId: string;
+  docIds: string;
 }) {
   // Cut the raw text, then linkify: a half-revealed marker is hidden like a
   // half-streamed one, and a chip's link never shows cut in two.
@@ -375,7 +381,7 @@ function AnswerText({
       streaming={!settled}
       className={cn("[&>:first-child]:mt-0 [&>:last-child]:mb-0", !settled && "m-streaming")}
     >
-      {linkifyCitationMarkers(shown, citations, messageId)}
+      {linkifyCitationMarkers(shown, citations, messageId, docIds.split(" ").filter(Boolean))}
     </Markdown>
   );
 }

@@ -14,6 +14,7 @@ import {
 import {
   useAgentChat,
   latestUsage,
+  retrievedDocIds,
   stripCitationMarkers,
   CITATIONS_PART,
   type ChatFilters,
@@ -373,6 +374,7 @@ function ChatConversation({
   );
 
   const usage = latestUsage(messages);
+  const docIds = retrievedDocIds(messages);
   const headTitle = isIdle ? (
     "New chat"
   ) : (
@@ -462,6 +464,7 @@ function ChatConversation({
                 fresh={!loadedIds.has(m.id)}
                 // The turn that broke keeps its partial text, marked where it stopped.
                 interrupted={!!error && !isStreaming && i === messages.length - 1}
+                docIds={docIds}
               />
             ))
           )}

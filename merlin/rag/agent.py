@@ -68,6 +68,8 @@ class ChatDeps:
     `source_types` / `tags` are the chat-level FilterBar selections; they act as
     defaults a tool call may override. `cited` accumulates every item a tool
     surfaced this run, keyed by item id, for the consolidated "Sources" list.
+    `known` holds the other items the conversation has seen — in earlier turns,
+    or merely listed by `browse_library` — which an answer may still cite.
 
     `tz` is the user's timezone (None → the server's) and `user_times` the send
     time of each user message in the conversation, oldest first (None where a
@@ -89,6 +91,7 @@ class ChatDeps:
     tz: tzinfo | None = None
     user_times: list[datetime | None] = field(default_factory=list)
     cited: dict[str, dict] = field(default_factory=dict)
+    known: dict[str, dict] = field(default_factory=dict)
 
     def cite(self, chunk: RetrievedChunk) -> None:
         """Record a retrieved chunk as a citation (first snippet wins)."""
@@ -110,6 +113,18 @@ class ChatDeps:
                 "title": item.get("title") or "Untitled",
                 "source_type": item.get("source_type") or "",
                 "snippet": (item.get("summary") or "")[:300],
+                "score": 1.0,
+            }
+
+    def know_item(self, item: dict) -> None:
+        """Record an item the answer may cite but no tool read."""
+        item_id = item.get("id")
+        if item_id and item_id not in self.known:
+            self.known[item_id] = {
+                "item_id": item_id,
+                "title": item.get("title") or "Untitled",
+                "source_type": item.get("source_type") or "",
+                "snippet": "",
                 "score": 1.0,
             }
 
@@ -298,8 +313,11 @@ def scope_notice(ctx: RunContext[ChatDeps]) -> str:
             "This chat was scoped to items that are no longer in the library, "
             "so the library search returns nothing. Tell the user."
         )
+    short = library.short_ids([m["id"] for m in items])
+    for m in items:
+        ctx.deps.know_item(m)
     lines = [
-        f"- [#{m['id']}] {m.get('title') or 'Untitled'} — "
+        f"- [#{short[m['id']]}] {m.get('title') or 'Untitled'} — "
         f"{m.get('author') or 'unknown'}, {(m.get('published_at') or '')[:10]}"
         for m in items
     ]
@@ -429,7 +447,7 @@ def get_item(
     if _over_budget(ctx):
         return _BUDGET_REFUSAL
     try:
-        item = library.get_item(item_id)
+        item = library.get_item(library.resolve_item_id(item_id) or item_id)
         if item is None:
             return f"No item found with id {item_id!r}."
         ctx.deps.cite_item(item)
@@ -450,7 +468,9 @@ def get_items(ctx: RunContext[ChatDeps], item_ids: list[str]) -> str:
     if _over_budget(ctx):
         return _BUDGET_REFUSAL
     try:
-        ids = list(dict.fromkeys(i for i in item_ids if i))
+        ids = list(
+            dict.fromkeys(library.resolve_item_id(i) or i for i in item_ids if i)
+        )
         if not ids:
             return "No item ids given."
         dropped = ids[_MAX_GET_ITEMS:]
@@ -490,7 +510,8 @@ def search_transcript(ctx: RunContext[ChatDeps], item_id: str, query: str) -> st
     if _over_budget(ctx):
         return _BUDGET_REFUSAL
     try:
-        result = library.search_transcript(item_id, query)
+        full_id = library.resolve_item_id(item_id) or item_id
+        result = library.search_transcript(full_id, query)
         if result is None:
             return f"No item found with id {item_id!r}."
         if not result["length"]:
@@ -505,12 +526,12 @@ def search_transcript(ctx: RunContext[ChatDeps], item_id: str, query: str) -> st
             )
         ctx.deps.cite_item(
             {
-                "id": item_id,
+                "id": full_id,
                 "title": result["title"],
                 "source_type": result["source_type"],
             }
         )
-        return _format_transcript_hits(item_id, result)
+        return _format_transcript_hits(_short_id(full_id), result)
     except Exception as exc:
         return f"search_transcript failed: {exc}"
 
@@ -526,8 +547,9 @@ def get_comments(ctx: RunContext[ChatDeps], item_id: str, limit: int = 10) -> st
     if _over_budget(ctx):
         return _BUDGET_REFUSAL
     try:
+        full_id = library.resolve_item_id(item_id) or item_id
         result = comments.list_comments(
-            item_id, limit=max(1, min(limit, _MAX_COMMENTS))
+            full_id, limit=max(1, min(limit, _MAX_COMMENTS))
         )
         if result is None:
             return f"No item found with id {item_id!r}."
@@ -540,7 +562,7 @@ def get_comments(ctx: RunContext[ChatDeps], item_id: str, limit: int = 10) -> st
             return f"{result['title']!r} has no stored comments ({why})."
         ctx.deps.cite_item(
             {
-                "id": item_id,
+                "id": full_id,
                 "title": result["title"],
                 "source_type": result["source_type"],
             }
@@ -605,6 +627,8 @@ def browse_library(
         total = result.get("total", len(items))
         if not items:
             return "No items match that filter."
+        for it in items:
+            ctx.deps.know_item(it)
         return _format_browse(items, total)
     except ValueError as exc:
         return str(exc)
@@ -881,10 +905,15 @@ def _sort_by_date(chunks: list[RetrievedChunk], newest: bool) -> list[RetrievedC
     return dated + [c for c in chunks if not c.published_at]
 
 
+def _short_id(item_id: str) -> str:
+    return library.short_ids([item_id]).get(item_id, item_id)
+
+
 def _format_chunks(chunks: list[RetrievedChunk], total: int | None = None) -> str:
+    short = library.short_ids([c.knowledge_item_id for c in chunks])
     parts = []
     for c in chunks:
-        head = f"[{c.knowledge_item_id}] {c.title}"
+        head = f"[{short[c.knowledge_item_id]}] {c.title}"
         if c.author:
             head += f" — {c.author}"
         head += f" ({c.source_type})"
@@ -908,7 +937,11 @@ def _format_chunks_with_summaries(
     parts = []
     for c in chunks:
         item = library.get_item(c.knowledge_item_id)
-        entry = _format_item_summary(item) if item else f"id: {c.knowledge_item_id}"
+        entry = (
+            _format_item_summary(item)
+            if item
+            else f"id: {_short_id(c.knowledge_item_id)}"
+        )
         parts.append(f"{entry}\nMATCH: {c.excerpt}")
     body = "\n\n---\n\n".join(parts)
     if total is not None and total > len(chunks):
@@ -919,7 +952,7 @@ def _format_chunks_with_summaries(
 def _meta_lines(item: dict) -> list[str]:
     """The metadata header shared by `get_item` and `get_items`."""
     lines = [
-        f"id: {item.get('id')}",
+        f"id: {_short_id(item['id'])}",
         f"title: {item.get('title') or 'Untitled'}",
         f"source: {item.get('source_type')}",
     ]
@@ -1001,7 +1034,9 @@ def _format_transcript_hits(item_id: str, result: dict) -> str:
 
 
 def _format_comments(result: dict) -> str:
-    lines = [f"Top comments on {result['title']!r} (id: {result['item_id']}):"]
+    lines = [
+        f"Top comments on {result['title']!r} (id: {_short_id(result['item_id'])}):"
+    ]
     for c in result["comments"]:
         text = " ".join(c["text"].split())
         if len(text) > _COMMENT_CHARS:
@@ -1020,10 +1055,11 @@ def _format_comments(result: dict) -> str:
 
 def _format_browse(items: list[dict], total: int) -> str:
     header = f"{total} item(s) match; showing {len(items)}:"
+    short = library.short_ids([it["id"] for it in items])
     rows = []
     for it in items:
         tags = ", ".join(it.get("tags") or [])
-        row = f"[{it.get('id')}] {it.get('title') or 'Untitled'} ({it.get('source_type')})"  # noqa: E501
+        row = f"[{short[it['id']]}] {it.get('title') or 'Untitled'} ({it.get('source_type')})"  # noqa: E501
         if it.get("channel") or it.get("author"):
             row += f" — {it.get('channel') or it.get('author')}"
         if it.get("published_at"):

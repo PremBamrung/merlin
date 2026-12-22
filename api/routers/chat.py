@@ -78,12 +78,14 @@ _STREAM_HEADERS = {**_NO_BUFFER_HEADERS, "x-vercel-ai-ui-message-stream": "v1"}
 # so the `#` is optional — and a sentence drawing on several items may get one
 # bracket listing them all (`[#a, #b]`, `[#a; #b]`, `[#a #b]`). Require 8+
 # hex/dash chars per id (a UUID or its prefix) so ordinary prose brackets (`[1]`,
-# footnotes) never match. Same shapes as web/src/lib/citationMarkers.ts.
-_MARKER_ID = r"[0-9a-fA-F-]{8,}"
+# footnotes) never match. A trailing ellipsis is allowed: models also shorten ids
+# as `[#a1b2c3d4-...]`. Same shapes as web/src/lib/citationMarkers.ts.
+_MARKER_HEX = r"[0-9a-fA-F-]{8,}"
+_MARKER_ID = rf"{_MARKER_HEX}(?:\s*(?:\.{{2,}}|…))?"
 _MARKER_GROUP_RE = re.compile(
     rf"\[\s*#?{_MARKER_ID}(?:(?:\s*[,;]\s*|\s+)#?{_MARKER_ID}|#{_MARKER_ID})*\s*\]"
 )
-_MARKER_ID_RE = re.compile(_MARKER_ID)
+_MARKER_ID_RE = re.compile(_MARKER_HEX)
 
 
 def _marker_ids(text: str) -> list[str]:
@@ -93,21 +95,6 @@ def _marker_ids(text: str) -> list[str]:
         for group in _MARKER_GROUP_RE.findall(text)
         for marker_id in _MARKER_ID_RE.findall(group)
     ]
-
-
-def _resolve_marker(marker: str, viewed: dict[str, dict]) -> str | None:
-    """Map a marker id to a viewed item id, tolerating abbreviation.
-
-    Models routinely shorten UUIDs (they emit `[#98aa2fbb]` for the full id
-    `98aa2fbb-…`), so fall back from an exact hit to a **unique** prefix match.
-    Ambiguous prefixes (matching >1 viewed item) are dropped — better to miss a
-    citation than mis-attribute one.
-    """
-    marker = marker.lower()
-    if marker in viewed:
-        return marker
-    hits = [iid for iid in viewed if iid.lower().startswith(marker)]
-    return hits[0] if len(hits) == 1 else None
 
 
 def _usage_and_generation_ids(result):
@@ -273,17 +260,24 @@ def _make_on_complete(
         yield DataChunk(type="data-usage", data=_turn_usage(result))
 
         viewed = deps.cited  # {item_id: citation}
-        if not viewed:
+        # Everything the conversation has retrieved, this turn's items first: an
+        # answer may cite a source only an earlier turn looked up.
+        retrieved = {
+            **viewed,
+            **{i: c for i, c in deps.known.items() if i not in viewed},
+        }
+        if not retrieved:
             return
 
         text = getattr(result, "output", "") or ""
 
         # Primary signal: explicit [#id] markers, resolved against what tools
-        # actually surfaced (drops hallucinated ids, tolerates abbreviation).
+        # actually surfaced (drops hallucinated ids and any that could mean two
+        # retrieved items; tolerates abbreviation and a miscopied tail).
         used_ids = {
             resolved
             for m in _marker_ids(text)
-            if (resolved := _resolve_marker(m, viewed))
+            if (resolved := library.match_item_id(m, retrieved))
         }
 
         # Fallback 1: no markers → items whose title appears verbatim in the text.
@@ -301,8 +295,9 @@ def _make_on_complete(
 
         # Source cards want a thumbnail, channel and date the agent's citation
         # doesn't carry — one batched lookup, off the event loop.
-        details = await run_in_threadpool(library.card_details, list(viewed))
-        cards = {iid: {**c, **details.get(iid, {})} for iid, c in viewed.items()}
+        shown = {i: c for i, c in retrieved.items() if i in viewed or i in used_ids}
+        details = await run_in_threadpool(library.card_details, list(shown))
+        cards = {iid: {**c, **details.get(iid, {})} for iid, c in shown.items()}
 
         used = [c for iid, c in cards.items() if iid in used_ids]
         also = [c for iid, c in cards.items() if iid not in used_ids]

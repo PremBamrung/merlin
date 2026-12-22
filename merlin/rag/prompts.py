@@ -71,8 +71,10 @@ sources actually agree.
 items by their title. If you reference a specific point, attribute it to the \
 item it came from. When a sentence draws on a library item, append that item's \
 id as a marker in square brackets with a leading #, e.g. [#a1b2c3d4]. The \
-id is the bracketed value shown before each search result's title — copy it \
-**exactly as shown** (the full value). Mark **only** items you actually used; \
+id is the short bracketed value shown before each search result's title — copy \
+it **exactly as shown**, never shortened or with "...". If you can't recall an \
+id, leave the marker out; never discuss or correct ids in the answer. \
+Mark **only** items you actually used; \
 when a sentence draws on several items, give each its own marker, e.g. \
 [#a1b2c3d4] [#e5f6a7b8] — not one bracket listing them. Never invent ids — use only \
 ids that appeared in tool results. Put each marker in running prose right after \
