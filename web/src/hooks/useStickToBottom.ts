@@ -10,7 +10,8 @@ const THRESHOLD = 80;
  * streaming tokens from yanking the viewport down while the user is reading.
  *
  * Attach `scrollRef` to the scrollable container and `bottomRef` to a sentinel
- * at the end of the list, and pass the streaming value (`messages`) as `dep` so
+ * at the end of the list (its parent is the content whose height is followed),
+ * and pass the streaming value (`messages`) as `dep` so
  * each new chunk re-triggers the scroll. While `growing`, the scroll also follows
  * the content's height: answer text is revealed between chunks.
  *
@@ -35,7 +36,8 @@ export function useStickToBottom<T>(dep: T, growing = false) {
   const scrollToBottom = useCallback(() => {
     stick.current = true;
     setPinned(true);
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    const el = scrollRef.current;
+    el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, []);
 
   const onScroll = useCallback(() => {
@@ -89,11 +91,14 @@ export function useStickToBottom<T>(dep: T, growing = false) {
   }, [onScroll]);
 
   useEffect(() => {
-    if (stick.current) {
+    const el = scrollRef.current;
+    if (stick.current && el) {
       // Instant (not smooth) — this fires on every streamed token; a smooth
       // animation re-triggered dozens of times a second fights itself and janks.
       // Smooth scrolling is reserved for the explicit `scrollToBottom` jump.
-      bottomRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
+      // Same target as the observer below: scrolling to the sentinel instead
+      // stops short of the container's bottom padding, and the two would bounce.
+      el.scrollTop = el.scrollHeight;
     }
   }, [dep]);
 
