@@ -1,4 +1,4 @@
-import { isValidElement, type ReactNode } from "react";
+import { isValidElement, memo, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CopyButton } from "@/components/common/CopyButton";
@@ -91,8 +91,10 @@ const components: Components = {
 /**
  * Markdown renderer with prose styling tuned to the design tokens.
  * Reading column is capped to ~70ch by the caller (Reader); we just style runs.
+ * Memoized: parsing is the expensive part, and a streaming answer re-renders
+ * its finished text and reasoning blocks along with the one still growing.
  */
-export function Markdown({
+export const Markdown = memo(function Markdown({
   children,
   className,
 }: {
@@ -133,4 +135,4 @@ export function Markdown({
       </ReactMarkdown>
     </div>
   );
-}
+});

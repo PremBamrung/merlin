@@ -268,6 +268,10 @@ export function useAgentChat(opts?: UseAgentChatOptions) {
     transport,
     id: opts?.id,
     messages: opts?.initialMessages,
+    // Batch re-renders while streaming. Each one re-parses the growing answer's
+    // markdown; once per token, slower devices fall behind and the page freezes
+    // until the answer is done.
+    experimental_throttle: 80,
     // Always defined: even without a callback (the ephemeral Reader chat) we
     // still stamp message times so they render live. A thread's turn already
     // streams its own timing parts from the server, so only the user's send
